@@ -61,3 +61,6 @@ test_3d_outputs/
 /test_*.html
 /test_*.py
 PROJECT_SETUP_SUMMARY.md
+
+# Session handoff notes. Local working memory, not part of the project record.
+docs/handoff.md
