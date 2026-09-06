@@ -29,21 +29,24 @@ class PotholeSegmenter:
     (bbox used as rectangular mask fallback).
     """
     
-    def __init__(self, weights_path: str, conf_threshold: float = 0.25):
+    def __init__(self, weights_path: str, conf_threshold: float = 0.25,
+                 iou_threshold: float = 0.45):
         """
         Initialize YOLO model (auto-detects seg vs detect task).
-        
+
         Args:
             weights_path: Path to trained weights (.pt file)
             conf_threshold: Confidence threshold for detections
+            iou_threshold: IoU threshold for non-maximum suppression
         """
         try:
             from ultralytics import YOLO
         except ImportError:
             raise ImportError("Please install ultralytics: pip install ultralytics")
-        
+
         self.model = YOLO(weights_path)
         self.conf_threshold = conf_threshold
+        self.iou_threshold = iou_threshold
         self.class_names = {0: 'pothole', 1: 'reference_object'}
         
         self.is_detection_only = (self.model.task == 'detect')
@@ -82,6 +85,7 @@ class PotholeSegmenter:
         results = self.model.predict(
             image,
             conf=self.conf_threshold,
+            iou=self.iou_threshold,
             verbose=False
         )[0]
         

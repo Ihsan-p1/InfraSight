@@ -5,8 +5,9 @@ Premium Dashboard: Multi-page Navigation, Batch Processing, History & Map.
 import os
 import sys
 import yaml
-import json
+import tempfile
 import cv2
+import torch
 import numpy as np
 import pandas as pd
 import folium
@@ -22,18 +23,16 @@ ROOT_DIR   = Path(__file__).parent.parent.absolute()
 CONFIG_PATH = ROOT_DIR / "config" / "config.yaml"
 sys.path.insert(0, str(ROOT_DIR))
 
+from src.pipeline                   import Pipeline, AnalysisResult
 from src.models.yolo_segmentation  import PotholeSegmenter
 from src.models.depth_estimation    import DepthEstimator
 from src.models.material_classifier import MaterialClassifier
-from src.core.calibration           import Calibrator
-from src.core.volumetric            import VolumetricCalculator
-from src.core.severity              import SeverityClassifier
-from src.core.repair_advisor        import RepairAdvisor
 from src.core.history_manager       import HistoryManager
 from src.core.report_generator      import ReportGenerator
 from src.visualization.mesh_engine  import Mesh3DVisualizer
 from src.utils.gps_utils            import extract_gps
 from src.utils.logger               import setup_logger
+from src.utils.weights              import resolve_from_config as resolve_weights
 
 logger = setup_logger("WebApp")
 
@@ -127,143 +126,108 @@ history_mgr = HistoryManager()
 report_gen  = ReportGenerator()
 
 
-# ── Model loader (cached) ──────────────────────────────────────────────────────
-@st.cache_resource
-def get_models(conf_threshold: float = 0.25, iou_threshold: float = 0.45):
+# ── Config ─────────────────────────────────────────────────────────────────────
+@st.cache_data
+def _app_config() -> dict:
+    """The `app` block of config.yaml, readable without loading any model.
+
+    A deployment sets INFRASIGHT_EPHEMERAL=1 rather than editing the committed file,
+    so the same commit runs locally without claiming its storage disappears.
+    """
+    app_cfg = {}
+    if CONFIG_PATH.exists():
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            app_cfg = (yaml.safe_load(f) or {}).get("app", {})
+
+    if os.environ.get("INFRASIGHT_EPHEMERAL", "").lower() in ("1", "true", "yes"):
+        app_cfg["ephemeral_storage"] = True
+
+    return app_cfg
+
+
+# ── Pipeline loader (cached) ───────────────────────────────────────────────────
+# max_entries caps how many model sets can be alive at once. Each entry holds YOLO,
+# Depth Anything and MobileNetV3, around 700 MB, and the cache is keyed on the two
+# sliders: without a cap, nudging a slider a few times exhausts a small host.
+@st.cache_resource(max_entries=2)
+def get_pipeline(conf_threshold: float = 0.25, iou_threshold: float = 0.45):
+    """Load the models once and hand back the analysis pipeline.
+
+    Raises rather than returning None on failure. Returning None would let
+    `cache_resource` store the failure: one network blip while fetching weights would
+    then keep the app dead for that threshold pair until the process restarts.
+    """
     with st.spinner("Initializing AI models…"):
         if not CONFIG_PATH.exists():
-            st.error(f"Config not found: {CONFIG_PATH}")
-            return None, None, None, None
+            raise RuntimeError(f"Config not found: {CONFIG_PATH}")
 
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f)
 
         yolo_cfg = config["models"]["yolo"]
-        weights  = yolo_cfg.get("weights_path", "")
-        if not weights or not (ROOT_DIR / weights).exists():
-            weights = yolo_cfg.get("weights_fallback", "")
+        weights = resolve_weights(
+            yolo_cfg, ("weights_path", "weights_fallback", "weights_legacy")
+        )
 
-        full_path = ROOT_DIR / weights
-        if not full_path.exists():
-            st.error(f"YOLO weights not found: {full_path}")
-            return None, None, None, None
+        logger.info(f"Loading YOLO from {Path(weights).name}...")
+        segmenter = PotholeSegmenter(
+            weights, conf_threshold=conf_threshold, iou_threshold=iou_threshold
+        )
 
-        logger.info(f"Loading YOLO — {full_path.name}...")
-        segmenter = PotholeSegmenter(str(full_path), conf_threshold=conf_threshold)
-        segmenter.iou_threshold = iou_threshold
+        depth_cfg = config["models"]["depth"]
+        device = depth_cfg.get("device", "auto")
+        if device == "auto":
+            device = None  # DepthEstimator picks cuda when it is available
+        elif device == "cuda" and not torch.cuda.is_available():
+            # A config carrying "cuda" on a CPU-only host used to be ignored entirely.
+            # Now that the field is read, honouring it literally would break the load.
+            logger.warning("config asks for cuda but no GPU is visible; using CPU.")
+            device = "cpu"
 
         logger.info("Loading Depth Anything V2 (first run may take ~30 s)...")
-        depth_est = DepthEstimator(config["models"]["depth"]["model_name"])
+        depth_est = DepthEstimator(depth_cfg["model_name"], device=device)
 
+        # Material classification only steers which repair material is recommended, so
+        # losing it degrades the result rather than invalidating it. Running an
+        # unweighted network instead would produce confident-looking noise.
         logger.info("Loading Material Classifier...")
-        mat_clf = MaterialClassifier(config_path=str(CONFIG_PATH))
+        try:
+            mat_clf = MaterialClassifier(
+                model_path=resolve_weights(config["models"]["material"])
+            )
+        except FileNotFoundError as exc:
+            logger.warning(f"Material classifier unavailable: {exc}")
+            st.warning(
+                "Material classifier weights unavailable, so road surface is assumed to "
+                f"be asphalt. Everything else is unaffected. ({exc})"
+            )
+            mat_clf = None
 
-        return segmenter, depth_est, mat_clf, config
+        return Pipeline(segmenter, depth_est, mat_clf, config)
 
 
-# ── Core analysis pipeline ─────────────────────────────────────────────────────
-def run_analysis(image_np, segmenter, depth_estimator, material_classifier, config):
-    """Run full pipeline on one image. Returns result dict or None."""
-    seg_res  = segmenter.detect(image_np, visualize=True)
-    if not seg_res["detections"]:
-        return None
-
-    potholes = [d for d in seg_res["detections"] if d.class_id == 0]
-    ref_det  = segmenter.get_largest_detection(seg_res["detections"], 1)
-    if not potholes:
-        return None
-
-    depth_map = depth_estimator.predict(image_np)
-
-    # Calibration
-    ref_type = "estimated"
-    ref_area = 45.9          # default: standard card
-    ref_mask = None
-    if ref_det:
-        ref_type = Calibrator.detect_reference_type(ref_det.mask, ref_det.bbox)
-        ref_area = Calibrator.get_reference_specs(ref_type)["area_cm2"]
-        ref_mask = ref_det.mask
-
-    calc = VolumetricCalculator(config["volumetric"]["calibration_constant"])
-    mat_conf_threshold = (
-        config.get("models", {}).get("material", {}).get("confidence_threshold", 0.6)
-    )
-
-    results_list = []
-    for p_det in potholes:
-        p_mask        = p_det.mask
-        combined_ref  = ref_mask if ref_mask is not None else p_mask
-
-        vol_res = calc.calculate_volume(
-            p_mask, combined_ref, p_det.bbox, depth_map, ref_area, ref_type
-        )
-
-        # Material classification on the cropped pothole patch
-        x1, y1, x2, y2 = p_det.bbox
-        x1 = max(0, int(x1)); y1 = max(0, int(y1))
-        x2 = min(image_np.shape[1], int(x2)); y2 = min(image_np.shape[0], int(y2))
-        crop = image_np[y1:y2, x1:x2]
-
-        mat_res      = None
-        surface_type = "asphalt"
-        if crop.size > 0:
-            mat_res = material_classifier.predict(crop)
-            if mat_res["confidence"] >= mat_conf_threshold:
-                surface_type = mat_res["class"]
-
-        sev_res = SeverityClassifier().classify(
-            vol_res.avg_depth_cm, vol_res.area_cm2, vol_res.volume_cm3
-        )
-        rep_res = RepairAdvisor().recommend(
-            vol_res.volume_cm3, vol_res.avg_depth_cm, vol_res.area_cm2,
-            severity_level=sev_res.level, surface_type=surface_type
-        )
-
-        results_list.append({
-            "volumetric":    vol_res,
-            "severity":      sev_res,
-            "repair":        rep_res,
-            "surface_type":  surface_type,
-            "surface_conf":  mat_res["confidence"] if mat_res else 0.0,
-            "pothole_mask":  p_mask,
-        })
-
-    top = sorted(results_list, key=lambda x: x["severity"].score, reverse=True)[0]
-
+# ── Helper: report and history payloads ────────────────────────────────────────
+def _report_fields(res: AnalysisResult) -> dict:
+    """The fields the PDF and the history row share, from one place."""
     return {
-        "annotated":    seg_res["annotated_image"],
-        "depth_viz":    depth_estimator.visualize_depth(depth_map),
-        "potholes":     results_list,
-        "summary": {
-            "area_cm2":        sum(p["volumetric"].area_cm2    for p in results_list),
-            "volume_cm3":      sum(p["volumetric"].volume_cm3  for p in results_list),
-            "severity_level":  top["severity"].level,
-            "severity_score":  top["severity"].score,
-            "repair_method":   top["repair"].method if len(results_list) == 1 else "Multiple",
-            "repair_cost_idr": sum(p["repair"].total_cost_idr  for p in results_list),
-            "repair_material_kg": sum(p["repair"].material_kg  for p in results_list),
-        },
-        "depth_raw":    depth_map,
-        "original_rgb": image_np,
+        "area_cm2":           res.summary.area_cm2,
+        "avg_depth_cm":       res.summary.avg_depth_cm,
+        "volume_cm3":         res.summary.volume_cm3,
+        "severity_level":     res.summary.severity_level,
+        "severity_score":     res.summary.severity_score,
+        "repair_method":      res.summary.repair_method,
+        "repair_cost_idr":    res.summary.repair_cost_idr,
+        "repair_material_kg": res.summary.repair_material_kg,
+        "latitude":           res.latitude,
+        "longitude":          res.longitude,
     }
 
 
-# ── Helper: PDF bytes ──────────────────────────────────────────────────────────
-def _make_pdf_bytes(res: dict) -> bytes:
-    potholes = res["potholes"]
+def _make_pdf_bytes(res: AnalysisResult) -> bytes:
     report_data = {
-        "image_name":        res.get("image_name", "unknown"),
-        "area_cm2":          res["summary"]["area_cm2"],
-        "avg_depth_cm":      sum(p["volumetric"].avg_depth_cm for p in potholes) / len(potholes),
-        "volume_cm3":        res["summary"]["volume_cm3"],
-        "severity_level":    res["summary"]["severity_level"],
-        "severity_score":    res["summary"]["severity_score"],
-        "repair_method":     res["summary"]["repair_method"],
-        "repair_cost_idr":   res["summary"]["repair_cost_idr"],
-        "repair_material_kg":res["summary"]["repair_material_kg"],
-        "annotated_path":    res.get("annotated_path"),
-        "latitude":          res.get("latitude"),
-        "longitude":         res.get("longitude"),
+        "image_name":     res.image_name,
+        "annotated_path": res.annotated_path,
+        **_report_fields(res),
     }
     pdf_path = report_gen.generate_pdf_report(report_data)
     with open(pdf_path, "rb") as f:
@@ -290,8 +254,11 @@ def page_analyze():
             help="Intersection-over-Union for overlapping bounding boxes"
         )
 
-    segmenter, depth_est, mat_clf, config = get_models(conf_t, iou_t)
-    if segmenter is None:
+    try:
+        pipeline = get_pipeline(conf_t, iou_t)
+    except Exception as exc:
+        # Nothing is cached on failure, so a retry after the cause is fixed works.
+        st.error(f"Could not load the models: {exc}")
         st.stop()
 
     # ── File uploader ─────────────────────────────────────────────────
@@ -299,6 +266,16 @@ def page_analyze():
         "Upload Images", type=["jpg", "jpeg", "png"],
         accept_multiple_files=True
     )
+
+    max_files = _app_config().get("max_batch_files", 10)
+    if files and len(files) > max_files:
+        st.error(
+            f"{len(files)} files selected, but this instance accepts {max_files} at a "
+            "time. Each image loads a full depth map into memory. Upload them in "
+            "smaller batches, or raise app.max_batch_files in config/config.yaml on a "
+            "machine with more RAM."
+        )
+        files = None
 
     if files and st.button("START BATCH ANALYSIS"):
         progress = st.progress(0)
@@ -310,48 +287,53 @@ def page_analyze():
             img_np = np.array(Image.open(file).convert("RGB"))
 
             try:
-                res = run_analysis(img_np, segmenter, depth_est, mat_clf, config)
-                if res:
-                    # Save annotated image
-                    save_dir = ROOT_DIR / "data" / "processed" / "analysis_results"
-                    save_dir.mkdir(parents=True, exist_ok=True)
-                    ts       = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    img_path = save_dir / f"annotated_{ts}_{file.name}"
-                    cv2.imwrite(
-                        str(img_path),
-                        cv2.cvtColor(res["annotated"], cv2.COLOR_RGB2BGR)
-                    )
-                    res["annotated_path"] = str(img_path)
-
-                    # GPS extraction
-                    tmp = ROOT_DIR / f"tmp_exif_{file.name}"
-                    tmp.write_bytes(file.getbuffer())
-                    lat, lon = extract_gps(tmp)
-                    if tmp.exists():
-                        tmp.unlink()
-                    res["latitude"]  = lat
-                    res["longitude"] = lon
-
-                    # Persist to DB
-                    db_data = {
-                        "image_name":        file.name,
-                        "image_path":        str(img_path),
-                        "area_cm2":          res["summary"]["area_cm2"],
-                        "avg_depth_cm":      res["potholes"][0]["volumetric"].avg_depth_cm,
-                        "volume_cm3":        res["summary"]["volume_cm3"],
-                        "severity_level":    res["summary"]["severity_level"],
-                        "severity_score":    res["summary"]["severity_score"],
-                        "repair_method":     res["summary"]["repair_method"],
-                        "repair_cost_idr":   res["summary"]["repair_cost_idr"],
-                        "repair_material_kg":res["summary"]["repair_material_kg"],
-                        "latitude":          lat,
-                        "longitude":         lon,
-                    }
-                    res["db_id"]      = history_mgr.save_analysis(db_data)
-                    res["image_name"] = file.name
-                    batch_results.append(res)
-                else:
+                res = pipeline.analyze(img_np)
+                if res is None:
                     st.warning(f"{file.name}: No potholes detected (conf > {conf_t})")
+                    progress.progress((i + 1) / len(files))
+                    continue
+
+                res.image_name = file.name
+
+                if not res.scaled:
+                    batch_results.append(res)
+                    st.warning(
+                        f"{file.name}: found {res.pothole_count} pothole(s) but no "
+                        "reference object. Measurements need a card or coin lying flat "
+                        "beside the pothole for scale, so no size figures were produced."
+                    )
+                    progress.progress((i + 1) / len(files))
+                    continue
+
+                # Save annotated image
+                save_dir = ROOT_DIR / "data" / "processed" / "analysis_results"
+                save_dir.mkdir(parents=True, exist_ok=True)
+                ts       = datetime.now().strftime("%Y%m%d_%H%M%S")
+                img_path = save_dir / f"annotated_{ts}_{file.name}"
+                cv2.imwrite(
+                    str(img_path),
+                    cv2.cvtColor(res.annotated, cv2.COLOR_RGB2BGR)
+                )
+                res.annotated_path = str(img_path)
+
+                # GPS extraction. extract_gps reads from a path, so the upload has to
+                # touch disk. A temp file keeps two same-named uploads apart and is
+                # cleaned up even when extraction raises.
+                suffix = Path(file.name).suffix or ".jpg"
+                with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                    tmp.write(file.getbuffer())
+                    tmp_path = Path(tmp.name)
+                try:
+                    res.latitude, res.longitude = extract_gps(tmp_path)
+                finally:
+                    tmp_path.unlink(missing_ok=True)
+
+                res.db_id = history_mgr.save_analysis({
+                    "image_name": file.name,
+                    "image_path": str(img_path),
+                    **_report_fields(res),
+                })
+                batch_results.append(res)
 
             except Exception as exc:
                 st.error(f"{file.name}: Error — {exc}")
@@ -359,7 +341,14 @@ def page_analyze():
             progress.progress((i + 1) / len(files))
 
         if batch_results:
-            status.success(f"Success: {len(batch_results)}/{len(files)} images processed.")
+            measured = sum(1 for r in batch_results if r.scaled)
+            summary = f"{measured}/{len(files)} images measured."
+            if measured < len(batch_results):
+                summary += (
+                    f" {len(batch_results) - measured} had potholes but no reference "
+                    "object, so they were not measured or saved."
+                )
+            status.success(summary)
             st.session_state["batch_results"] = batch_results
         else:
             status.error(
@@ -373,21 +362,41 @@ def page_analyze():
         return
 
     for i, res in enumerate(st.session_state["batch_results"]):
-        n_holes = len(res["potholes"])
+        if not res.scaled:
+            label = (
+                f"📸 {res.image_name}  —  "
+                f"{res.pothole_count} pothole(s) detected  —  "
+                f"No reference object, not measured"
+            )
+            with st.expander(label, expanded=(i == 0)):
+                st.image(res.annotated, caption="Detection Result (YOLO)",
+                         use_container_width=True)
+                st.image(res.depth_viz,
+                         caption="Relative depth map (no scale, cannot be read in cm)",
+                         use_container_width=True)
+                st.warning(
+                    "Area, depth, volume, repair material and cost all come from the "
+                    "reference object, so none of them can be computed for this photo. "
+                    "Take it again with an ATM/KTP card or a Rp500 coin lying flat next "
+                    "to the pothole, fully visible."
+                )
+            continue
+
+        n_holes = len(res.potholes)
         label   = (
-            f"📸 {res['image_name']}  —  "
+            f"📸 {res.image_name}  —  "
             f"{n_holes} pothole(s) detected  —  "
-            f"Severity: {res['summary']['severity_level']}"
+            f"Severity: {res.summary.severity_level}"
         )
         with st.expander(label, expanded=(i == 0)):
             # Top row: annotated image
-            st.image(res["annotated"], caption="Detection Result (YOLO)", use_container_width=True)
+            st.image(res.annotated, caption="Detection Result (YOLO)", use_container_width=True)
 
             st.markdown("---")
 
             # Per-pothole tabs
             tabs = st.tabs([f"Pothole #{p + 1}" for p in range(n_holes)])
-            for p_idx, (tab, p_res) in enumerate(zip(tabs, res["potholes"])):
+            for p_idx, (tab, p_res) in enumerate(zip(tabs, res.potholes)):
                 with tab:
                     col_3d, col_info = st.columns([1, 1])
 
@@ -399,12 +408,12 @@ def page_analyze():
                         if show_3d:
                             viz = Mesh3DVisualizer()
                             fig = viz.create_premium_pothole_mesh(
-                                res["depth_raw"],
-                                p_res["pothole_mask"],
+                                res.depth_raw,
+                                p_res.mask,
                                 metrics={
-                                    "depth":    p_res["volumetric"].avg_depth_cm,
-                                    "area":     p_res["volumetric"].area_cm2,
-                                    "severity": p_res["severity"].level,
+                                    "depth":    p_res.volumetric.avg_depth_cm,
+                                    "area":     p_res.volumetric.area_cm2,
+                                    "severity": p_res.severity.level,
                                 }
                             )
                             st.plotly_chart(
@@ -416,7 +425,8 @@ def page_analyze():
 
                     # ── Metrics & repair info ─────────────────────────
                     with col_info:
-                        sev = p_res["severity"]
+                        sev = p_res.severity
+                        vol = p_res.volumetric
                         st.markdown("#### 📊 Metrics & Recommendations")
                         st.markdown(
                             f'<span class="severity-badge" '
@@ -428,17 +438,17 @@ def page_analyze():
 
                         mc1, mc2, mc3 = st.columns(3)
                         mc1.metric("Severity Score", f"{sev.score}/10")
-                        mc2.metric("Avg. Depth", f"{p_res['volumetric'].avg_depth_cm:.1f} cm")
-                        mc3.metric("Volume", f"{p_res['volumetric'].volume_cm3:.0f} cm³")
+                        mc2.metric("Avg. Depth", f"{vol.avg_depth_cm:.1f} cm")
+                        mc3.metric("Volume", f"{vol.volume_cm3:.0f} cm³")
 
-                        st.metric("Surface Area", f"{p_res['volumetric'].area_cm2:.1f} cm²")
+                        st.metric("Surface Area", f"{vol.area_cm2:.1f} cm²")
 
                         st.markdown("---")
-                        rep = p_res["repair"]
+                        rep = p_res.repair
                         st.write("**🔧 Repair Method:**", rep.method)
                         st.write(
-                            f"**Road Material:** {p_res['surface_type'].capitalize()} "
-                            f"(conf {p_res['surface_conf']:.2f})"
+                            f"**Road Material:** {p_res.surface_type.capitalize()} "
+                            f"(conf {p_res.surface_confidence:.2f})"
                         )
                         st.metric("Estimated Cost", f"Rp {rep.total_cost_idr:,.0f}")
 
@@ -446,7 +456,7 @@ def page_analyze():
                         st.write(f"- {rep.material_name}: **{rep.material_kg:.2f} kg**")
                         st.write(
                             f"- Sealant / Tack Coat: "
-                            f"**{p_res['volumetric'].area_cm2 * 0.0001:.3f} L**"
+                            f"**{vol.area_cm2 * 0.0001:.3f} L**"
                         )
                         st.write(f"- Est. time: **{rep.estimated_time_hours:.1f} hours**")
                         st.write(f"- Durability: **{rep.durability_months} months**")
@@ -455,18 +465,29 @@ def page_analyze():
                             st.info(sev.notes)
 
             # ── PDF download ─────────────────────────────────────────
+            # Streamlit runs an expander's body on every rerun whether or not it is
+            # open, and each call writes a fresh timestamped PDF to reports/. Building
+            # it behind a button keeps a slider nudge from re-rendering the whole batch.
             st.markdown("---")
-            try:
-                pdf_bytes = _make_pdf_bytes(res)
-                st.download_button(
-                    label=f"⬇️ Download PDF Report — {res['image_name']}",
-                    data=pdf_bytes,
-                    file_name=f"Report_{res['image_name']}.pdf",
-                    mime="application/pdf",
-                    key=f"dl_btn_{i}"
+            if not st.session_state.get(f"pdf_ready_{i}"):
+                st.button(
+                    f"Prepare PDF Report — {res.image_name}",
+                    key=f"pdf_prep_{i}",
+                    on_click=lambda idx=i: st.session_state.__setitem__(
+                        f"pdf_ready_{idx}", True
+                    ),
                 )
-            except Exception as exc:
-                st.warning(f"Failed to generate PDF: {exc}")
+            else:
+                try:
+                    st.download_button(
+                        label=f"⬇️ Download PDF Report — {res.image_name}",
+                        data=_make_pdf_bytes(res),
+                        file_name=f"Report_{res.image_name}.pdf",
+                        mime="application/pdf",
+                        key=f"dl_btn_{i}",
+                    )
+                except Exception as exc:
+                    st.warning(f"Failed to generate PDF: {exc}")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -495,6 +516,13 @@ def page_history():
 
     df = pd.DataFrame(df_rows)
     st.dataframe(df, use_container_width=True, hide_index=True)
+
+    st.download_button(
+        "⬇️ Download History as CSV",
+        df.to_csv(index=False).encode("utf-8"),
+        f"infrasight_history_{datetime.now():%Y%m%d}.csv",
+        "text/csv",
+    )
 
     # ── Detailed View Section ─────────────────────────────────────────
     st.markdown("---")
@@ -627,11 +655,18 @@ def main():
         st.markdown("---")
         st.info(
             "**How to Use:**\n\n"
-            "1. Upload pothole photos (include a card / coin as size reference).\n"
+            "1. Upload pothole photos. A card or coin must lie flat next to the pothole, "
+            "fully visible. Every measurement in cm is derived from it.\n"
             "2. Press **START BATCH ANALYSIS**.\n"
             "3. View 3D visualization, metrics, and repair recommendations per pothole.\n"
             "4. Download the PDF report."
         )
+
+        if _app_config().get("ephemeral_storage"):
+            st.caption(
+                "Demo instance: analysis history and saved images are wiped whenever "
+                "the server restarts. Download the PDF or CSV to keep a result."
+            )
 
     if page == "📷 Analyze":
         page_analyze()

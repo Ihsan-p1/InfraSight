@@ -5,6 +5,7 @@ CRITICAL MODULE: Implements the core depth estimation and volume calculation
 import numpy as np
 from typing import Dict, Tuple, Optional
 from dataclasses import dataclass
+from src.core.calibration import Calibrator
 from src.utils.logger import setup_logger
 
 logger = setup_logger("Volumetric")
@@ -46,8 +47,8 @@ class VolumetricCalculator:
         reference_mask: np.ndarray,
         pothole_bbox: Tuple[int, int, int, int],
         depth_map: np.ndarray,
-        reference_real_area: float,
-        reference_type: str
+        reference_type: str,
+        exclude_mask: Optional[np.ndarray] = None
     ) -> VolumetricResult:
         """
         Calculate volumetric measurements using SURFACE vs BOTTOM approach
@@ -78,9 +79,11 @@ class VolumetricCalculator:
             reference_mask: Binary mask (H, W) of reference object
             pothole_bbox: Bounding box (x1, y1, x2, y2) of pothole
             depth_map: Relative depth map (H, W) - normalized [0, 1]
-            reference_real_area: Real area of reference object in cm² (45.9 for card)
-            reference_type: 'card' or 'coin_rp500'
-            
+            reference_type: 'card' or 'coin_rp500'. Its real area comes from
+                Calibrator, so the type and the area cannot fall out of step.
+            exclude_mask: other potholes in the frame, so a neighbour inside this
+                pothole's bounding box is not mistaken for flat road.
+
         Returns:
             VolumetricResult with measurements
         """
@@ -89,7 +92,8 @@ class VolumetricCalculator:
             reference_mask,
             pothole_mask,
             pothole_bbox,
-            depth_map
+            depth_map,
+            exclude_mask
         )
         
         # Step 2: POTHOLE BOTTOM ESTIMATION
@@ -124,15 +128,12 @@ class VolumetricCalculator:
         max_depth_cm = max_depth_normalized * self.calibration_constant
         
         # Step 5: AREA CALCULATION
-        pothole_pixels = np.sum(pothole_mask)
-        reference_pixels = np.sum(reference_mask)
-        
-        if reference_pixels == 0:
-            raise ValueError("Reference mask is empty")
-        
-        px_per_cm2 = reference_pixels / reference_real_area
-        pothole_area_cm2 = pothole_pixels / px_per_cm2
-        
+        # Calibrator owns the pixel-to-cm conversion. Repeating the arithmetic here
+        # would mean any change to calibration has two places to land.
+        px_per_cm2 = Calibrator.calculate_pixels_per_cm2(reference_mask, reference_type)
+        pothole_area_cm2 = Calibrator.pixels_to_cm2(np.sum(pothole_mask), px_per_cm2)
+
+
         # Step 6: VOLUME ESTIMATION
         volume_cm3 = pothole_area_cm2 * real_depth_cm
         
@@ -153,26 +154,35 @@ class VolumetricCalculator:
         reference_mask: np.ndarray,
         pothole_mask: np.ndarray,
         pothole_bbox: Tuple[int, int, int, int],
-        depth_map: np.ndarray
+        depth_map: np.ndarray,
+        exclude_mask: Optional[np.ndarray] = None
     ) -> float:
         """
         Estimate ground plane depth by combining:
         - Reference object depth
-        - Healthy asphalt around pothole (inside bbox but outside pothole mask)
-        
+        - Healthy asphalt around pothole (inside bbox but outside any pothole mask)
+
+        Args:
+            exclude_mask: other damage in the frame, typically the union of the
+                remaining pothole masks. A neighbouring hole inside this pothole's
+                bounding box would otherwise count as flat road and pull the ground
+                plane down toward hole level, understating the depth.
+
         Returns:
             Average ground plane depth value
         """
         # Get reference object depths
         ref_depths = depth_map[reference_mask == 1]
-        
+
         # Get healthy asphalt depths
         x1, y1, x2, y2 = pothole_bbox
         bbox_mask = np.zeros_like(pothole_mask)
         bbox_mask[y1:y2, x1:x2] = 1
-        
-        # Healthy asphalt = inside bbox but outside pothole
+
+        # Healthy asphalt = inside bbox, outside this pothole and any other damage
         healthy_asphalt_mask = (bbox_mask == 1) & (pothole_mask == 0)
+        if exclude_mask is not None:
+            healthy_asphalt_mask &= (exclude_mask == 0)
         asphalt_depths = depth_map[healthy_asphalt_mask]
         
         # Combine both sources
@@ -208,15 +218,14 @@ class VolumetricCalculator:
             Average depth of bottom percentile
         """
         pothole_depths = depth_map[pothole_mask == 1]
-        
+
         if len(pothole_depths) == 0:
             raise ValueError("Pothole mask is empty")
-        
+
         # Depth Anything V2 emits inverse depth: larger values are nearer the camera.
         # A pothole bottom sits farther away, so the deepest pixels are the SMALLEST
         # values. Measured on 12 Indonesian pothole photos, 11 agreed with this
         # direction; see scripts/probe_depth_convention.py.
-        #
         # The threshold is never below the array minimum, so this always selects at
         # least one pixel and the empty case cannot arise here.
         percentile_threshold = np.percentile(pothole_depths, percentile)
@@ -271,7 +280,6 @@ if __name__ == "__main__":
         reference_mask=reference_mask,
         pothole_bbox=bbox,
         depth_map=depth_map,
-        reference_real_area=45.9,  # Card
         reference_type='card'
     )
     
