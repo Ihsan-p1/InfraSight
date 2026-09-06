@@ -8,18 +8,24 @@ models:
     weights_path: "runs/detect/models/weights/multiple_pothole/multi_v1/weights/best.pt"
     weights_fallback: "runs/detect/models/weights/pothole_seg/indonesian_finetune/weights/best.pt"
     weights_legacy: "models/weights/pothole_det/best.pt"
-    conf_threshold: 0.25  # Restored — finetuned model has high confidence
+    # Used when none of the paths above exist, as in the container image.
+    # Override the repo with the INFRASIGHT_WEIGHTS_REPO environment variable.
+    hub_repo: "CHANGE-ME/infrasight-weights"
+    hub_file: "yolov8m_seg_pothole.pt"
+    conf_threshold: 0.25  # Restored: finetuned model has high confidence
     iou_threshold: 0.45
     classes:
       0: "pothole"
       1: "reference_object"  # card or coin
-  
+
   depth:
     model_name: "depth-anything/Depth-Anything-V2-Small-hf"  # -hf variant for transformers
-    device: "cuda"  # or "cpu"
+    device: "auto"  # auto, cuda, or cpu
 
   material:
     weights_path: "models/weights/road_material/material_classifier_v1.pt"
+    hub_repo: "CHANGE-ME/infrasight-weights"
+    hub_file: "material_classifier_v1.pt"
     classes: ["asphalt", "concrete", "paving"]
     confidence_threshold: 0.6
 
@@ -66,8 +72,12 @@ data:
 app:
   title: "InfraSight - Pothole Volumetric Analysis"
   max_upload_size: 10  # MB
+  max_batch_files: 10  # Guards memory on small hosts. Raise it on a bigger machine.
   default_camera_height: 150  # cm (assumed if not calibrated)
   page_icon: "🕳️"
+  # Deployments with an ephemeral filesystem lose history on restart. Setting this
+  # tells the app to say so rather than let it look like a bug.
+  ephemeral_storage: false
 
 # Logging
 logging:
