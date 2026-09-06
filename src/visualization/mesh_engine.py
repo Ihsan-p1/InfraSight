@@ -7,7 +7,6 @@ import numpy as np
 import plotly.graph_objects as go
 import cv2
 from scipy.ndimage import gaussian_filter
-from PIL import Image
 from typing import Optional
 from src.utils.logger import setup_logger
 
@@ -16,129 +15,6 @@ logger = setup_logger("MeshEngine")
 
 class Mesh3DVisualizer:
     """Create interactive 3D mesh visualizations of potholes using Plotly."""
-
-    # ------------------------------------------------------------------
-    # Basic mesh (full depth map, optional mask)
-    # ------------------------------------------------------------------
-    @staticmethod
-    def create_pothole_mesh(
-        depth_map: np.ndarray,
-        pothole_mask: Optional[np.ndarray] = None,
-        image_rgb: Optional[np.ndarray] = None,
-        title: str = "Pothole 3D Profile",
-        colorscale: str = "Viridis"
-    ) -> go.Figure:
-        """
-        Create an interactive 3D surface plot of a pothole.
-
-        Args:
-            depth_map:     Depth map (H, W) — inverted internally to show depression.
-            pothole_mask:  Optional binary mask; non-pothole pixels set to NaN.
-            image_rgb:     Optional RGB image for texture mapping.
-            title:         Plot title.
-            colorscale:    Plotly colorscale name.
-
-        Returns:
-            Plotly Figure.
-        """
-        z_values = -depth_map.copy().astype(float)
-
-        if pothole_mask is not None and image_rgb is None:
-            z_values[pothole_mask == 0] = np.nan
-
-        if image_rgb is not None:
-            img_pil = Image.fromarray(image_rgb)
-            img_quant = img_pil.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
-            palette = np.array(img_quant.getpalette()[:256 * 3]).reshape(-1, 3)
-            custom_colorscale = [
-                [i / 255.0, f"rgb({r},{g},{b})"]
-                for i, (r, g, b) in enumerate(palette)
-            ]
-            surfacecolor = np.array(img_quant).astype(float)
-            active_colorscale = custom_colorscale
-            cmin, cmax = 0, 255
-            showscale = False
-        else:
-            surfacecolor = z_values
-            active_colorscale = colorscale
-            cmin, cmax = None, None
-            showscale = True
-
-        fig = go.Figure(data=[go.Surface(
-            z=z_values,
-            surfacecolor=surfacecolor,
-            colorscale=active_colorscale,
-            cmin=cmin,
-            cmax=cmax,
-            showscale=showscale,
-            lighting=dict(ambient=0.6, diffuse=0.8, roughness=0.9, specular=0.1),
-            colorbar=dict(title="Depth (relative)") if showscale else None
-        )])
-
-        fig.update_layout(
-            title=title,
-            scene=dict(
-                xaxis_title="X (pixels)",
-                yaxis_title="Y (pixels)",
-                zaxis_title="Depth (relative)",
-                camera=dict(eye=dict(x=1.5, y=1.5, z=1.2))
-            ),
-            width=700,
-            height=600,
-            margin=dict(l=0, r=0, t=40, b=0)
-        )
-        return fig
-
-    # ------------------------------------------------------------------
-    # Cropped mesh (zoomed to pothole bbox)
-    # ------------------------------------------------------------------
-    @staticmethod
-    def create_pothole_mesh_cropped(
-        depth_map: np.ndarray,
-        pothole_mask: np.ndarray,
-        image_rgb: Optional[np.ndarray] = None,
-        padding: int = 20
-    ) -> go.Figure:
-        """
-        Create a 3D mesh cropped and zoomed to the pothole region.
-
-        Args:
-            depth_map:    Full depth map.
-            pothole_mask: Binary mask of the pothole.
-            image_rgb:    Optional RGB image for texture.
-            padding:      Pixels to pad around the pothole bounding box.
-
-        Returns:
-            Plotly Figure with cropped view.
-        """
-        coords = np.where(pothole_mask == 1)
-        if len(coords[0]) == 0:
-            raise ValueError("Pothole mask is empty.")
-
-        y_min = max(0, coords[0].min() - padding)
-        y_max = min(depth_map.shape[0], coords[0].max() + padding)
-        x_min = max(0, coords[1].min() - padding)
-        x_max = min(depth_map.shape[1], coords[1].max() + padding)
-
-        depth_cropped = depth_map[y_min:y_max, x_min:x_max]
-        mask_cropped  = pothole_mask[y_min:y_max, x_min:x_max]
-
-        img_cropped = None
-        if image_rgb is not None:
-            raw = image_rgb[y_min:y_max, x_min:x_max]
-            if raw.size > 0:
-                img_cropped = cv2.resize(
-                    raw,
-                    (depth_cropped.shape[1], depth_cropped.shape[0])
-                )
-
-        return Mesh3DVisualizer.create_pothole_mesh(
-            depth_cropped,
-            mask_cropped,
-            image_rgb=img_cropped,
-            title="Pothole 3D Profile (Zoomed)",
-            colorscale="Inferno"
-        )
 
     # ------------------------------------------------------------------
     # Premium mesh — data-driven, unique per pothole
@@ -199,13 +75,14 @@ class Mesh3DVisualizer:
             # Fallback: use overall median
             ground_level = np.median(depth_cropped)
 
-        # Depth Anything V2: higher value = farther from camera.
-        # For a pothole, the bottom is farther → higher depth value.
-        # We want the hole to go DOWNWARD (negative Z), so:
-        #   Z = -(depth - ground)
-        # Road pixels: depth ≈ ground → Z ≈ 0
-        # Pothole pixels: depth > ground → Z < 0 (goes down)
-        z_raw = -(depth_cropped - ground_level)
+        # Depth Anything V2 emits inverse depth: a larger value is NEARER the camera.
+        # A pothole bottom is farther away, so it carries a SMALLER value than the road.
+        # Subtracting the ground level therefore already points the hole downward:
+        #   road pixels:    depth close to ground, Z close to 0
+        #   pothole pixels: depth below ground,    Z negative, so the surface sinks
+        # This has to match _estimate_pothole_bottom in src/core/volumetric.py. The
+        # direction was measured, see scripts/probe_depth_convention.py.
+        z_raw = depth_cropped - ground_level
 
         # ── 3. Smooth to reduce sensor noise ───────────────────────────
         z_smooth = gaussian_filter(z_raw, sigma=0.8)
@@ -387,9 +264,8 @@ if __name__ == "__main__":
     rng = np.random.default_rng(42)
     h, w = 300, 400
 
-    # Simulate Depth Anything V2 output:
-    # Higher values = farther from camera.
-    # Road surface ≈ 0.5, pothole bottom = higher (farther away).
+    # Simulate Depth Anything V2 output, which is inverse depth:
+    # larger values are nearer the camera, so a pothole bottom reads LOWER.
     depth_map = rng.random((h, w)).astype(np.float32) * 0.05 + 0.50  # road ~0.50
 
     # Irregular pothole shape
@@ -399,8 +275,8 @@ if __name__ == "__main__":
             dist = np.sqrt(((y - 150) / 60) ** 2 + ((x - 200) / 90) ** 2)
             if dist < 1.0:
                 pothole_mask[y, x] = 1
-                # Pothole is DEEPER → higher depth value
-                depth_map[y, x] += 0.15 * max(0.0, 1.0 - dist)
+                # Deeper into the hole means farther away, so subtract
+                depth_map[y, x] -= 0.15 * max(0.0, 1.0 - dist)
 
     viz = Mesh3DVisualizer()
     fig = viz.create_premium_pothole_mesh(

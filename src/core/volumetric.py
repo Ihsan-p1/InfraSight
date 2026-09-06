@@ -62,7 +62,7 @@ class VolumetricCalculator:
            - Use bottom 10% deepest pixels to avoid noise
         
         3. RELATIVE DEPTH DIFFERENCE
-           - depth_diff_normalized = abs(d_bottom - d_surface)
+           - depth_diff_normalized = d_surface - d_bottom, floored at zero
         
         4. CALIBRATION TO REAL-WORLD
            - real_depth_cm = depth_diff_normalized × calibration_constant
@@ -100,19 +100,28 @@ class VolumetricCalculator:
         )
         
         # Step 3: RELATIVE DEPTH DIFFERENCE
-        depth_diff_normalized = abs(d_bottom - d_surface)
-        
+        # Signed on purpose. Under inverse depth the hole floor reads lower than the
+        # road, so this is positive for any real depression. Taking abs() here would
+        # turn a backwards reading into a confident depth: the probe found 1 photo in 12
+        # where the masked region reads nearer than the road around it, which means the
+        # mask or the depth map is wrong for that photo, not that the hole is deep.
+        depth_diff_normalized = d_surface - d_bottom
+        if depth_diff_normalized < 0:
+            logger.warning(
+                "Pothole region reads nearer than the road around it "
+                f"(difference {depth_diff_normalized:.4f}). Reporting zero depth rather "
+                "than a sign-flipped measurement."
+            )
+            depth_diff_normalized = 0.0
+
         # Step 4: CALIBRATION TO REAL-WORLD
         # CRITICAL: This constant must be empirically tuned!
         real_depth_cm = depth_diff_normalized * self.calibration_constant
-        
-        # Calculate max depth (single deepest pixel)
+
+        # Max depth uses the single deepest pixel, which is the smallest value.
         pothole_depths = depth_map[pothole_mask == 1]
-        if len(pothole_depths) > 0:
-            max_depth_normalized = abs(np.min(pothole_depths) - d_surface)
-            max_depth_cm = max_depth_normalized * self.calibration_constant
-        else:
-            max_depth_cm = 0.0
+        max_depth_normalized = max(0.0, float(d_surface - np.min(pothole_depths)))
+        max_depth_cm = max_depth_normalized * self.calibration_constant
         
         # Step 5: AREA CALCULATION
         pothole_pixels = np.sum(pothole_mask)
@@ -203,25 +212,17 @@ class VolumetricCalculator:
         if len(pothole_depths) == 0:
             raise ValueError("Pothole mask is empty")
         
-        # Sort depths (assuming lower values = deeper, CHECK YOUR MODEL!)
-        # For Depth Anything V2: typically lower values = closer (shallower)
-        # We want DEEPEST pixels, so we look for MIN values if inverted
-        # OR MAX values if depth increases with distance
-        
-        # CRITICAL: Adjust based on your depth model's output convention!
-        # For now, assume lower values = closer to camera = shallower
-        # Higher values = farther = DEEPER into pothole
-        # So we want the HIGHEST values (percentile 90-100)
-        
-        percentile_threshold = np.percentile(pothole_depths, 100 - percentile)
-        deepest_pixels = pothole_depths[pothole_depths >= percentile_threshold]
-        
-        if len(deepest_pixels) == 0:
-            return np.mean(pothole_depths)
-        
-        d_bottom = np.mean(deepest_pixels)
-        
-        return d_bottom
+        # Depth Anything V2 emits inverse depth: larger values are nearer the camera.
+        # A pothole bottom sits farther away, so the deepest pixels are the SMALLEST
+        # values. Measured on 12 Indonesian pothole photos, 11 agreed with this
+        # direction; see scripts/probe_depth_convention.py.
+        #
+        # The threshold is never below the array minimum, so this always selects at
+        # least one pixel and the empty case cannot arise here.
+        percentile_threshold = np.percentile(pothole_depths, percentile)
+        deepest_pixels = pothole_depths[pothole_depths <= percentile_threshold]
+
+        return np.mean(deepest_pixels)
     
     def set_calibration_constant(self, new_constant: float):
         """
@@ -257,8 +258,8 @@ if __name__ == "__main__":
     
     # Create simulated depth map
     depth_map = np.random.rand(h, w) * 0.3 + 0.5  # [0.5, 0.8]
-    # Make pothole deeper
-    depth_map[pothole_mask == 1] += 0.2  # Deeper values
+    # Inverse depth: farther away reads lower, so a hole subtracts
+    depth_map[pothole_mask == 1] -= 0.2
     
     # Pothole bbox
     bbox = (250, 200, 400, 300)

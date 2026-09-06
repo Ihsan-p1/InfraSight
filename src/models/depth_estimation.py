@@ -1,6 +1,12 @@
 """
 Depth Anything V2 for monocular depth estimation
 """
+import os
+
+# This project is PyTorch only. Without this, transformers tries to import TensorFlow
+# and any broken TF install in the environment surfaces as a misleading ImportError.
+os.environ.setdefault("USE_TF", "0")
+
 import cv2
 import numpy as np
 import torch
@@ -28,8 +34,11 @@ class DepthEstimator:
         """
         try:
             from transformers import pipeline
-        except ImportError:
-            raise ImportError("Please install transformers: pip install transformers")
+        except ImportError as exc:
+            raise ImportError(
+                f"Could not import transformers: {exc}. "
+                "Install it with: pip install transformers"
+            ) from exc
         
         if device is None:
             device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -68,10 +77,14 @@ class DepthEstimator:
         with torch.inference_mode():
             result = self.pipe(pil_image)
         
-        # Extract depth map
-        depth_pil = result["depth"]
-        depth_map = np.array(depth_pil, dtype=np.float32)
-        
+        # Prefer the raw float tensor. result["depth"] is an 8-bit PIL image, which
+        # quantises the scene into 256 levels and erases shallow potholes entirely.
+        raw = result.get("predicted_depth")
+        if raw is not None:
+            depth_map = raw.squeeze().float().cpu().numpy()
+        else:
+            depth_map = np.array(result["depth"], dtype=np.float32)
+
         # Normalize to [0, 1]
         depth_map = (depth_map - depth_map.min()) / (depth_map.max() - depth_map.min() + 1e-8)
         
