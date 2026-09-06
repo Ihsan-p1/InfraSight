@@ -55,8 +55,9 @@ Thumbs.db
 .env.local
 .streamlit/secrets.toml
 
-# InfraSight Specific Test Outputs
+# Scratch test output, not the test suite. The pattern is anchored to the repo root so
+# it catches throwaway probes left lying around without swallowing tests/.
 test_3d_outputs/
-test_*.html
-test_*.py
+/test_*.html
+/test_*.py
 PROJECT_SETUP_SUMMARY.md

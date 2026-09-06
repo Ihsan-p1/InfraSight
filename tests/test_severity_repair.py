@@ -26,10 +26,12 @@ for d, a, v, expected in tests:
     tag = "PASS" if ok else "FAIL"
     print(f"[{tag}] depth={d}, area={a}, vol={v}")
     print(f"       Severity: {sev.level} (score {sev.score}) | Expected: {expected}")
-    print(f"       Repair: {rep.method_id} | {rep.material_kg}kg | Rp {rep.total_cost_idr:,.0f}")
+    print(f"       Repair: {rep.method} | {rep.material_kg:.2f}kg | Rp {rep.total_cost_idr:,.0f}")
     print()
 
 if all_pass:
     print("ALL TESTS PASSED")
 else:
     print("SOME TESTS FAILED")
+
+sys.exit(0 if all_pass else 1)
