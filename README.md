@@ -109,6 +109,14 @@ Train the segmentation model:
 python models/training/train_yolo.py
 ```
 
+Build the card detector. None of the pothole weights was trained on a card, so the card
+comes from zero-shot YOLO-World. This downloads about 25 MB of YOLO-World weights and
+1.2 GB of CLIP once. Without it the app still runs, and the card can be marked by hand.
+
+```bash
+python scripts/build_card_detector.py
+```
+
 Run the app:
 
 ```bash

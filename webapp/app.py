@@ -25,6 +25,8 @@ sys.path.insert(0, str(ROOT_DIR))
 
 from src.pipeline                   import Pipeline, AnalysisResult
 from src.models.yolo_segmentation  import PotholeSegmenter
+from src.models.reference_detector  import ReferenceDetector
+from webapp.manual_reference        import remeasure
 from src.models.depth_estimation    import DepthEstimator
 from src.models.material_classifier import MaterialClassifier
 from src.core.history_manager       import HistoryManager
@@ -203,7 +205,19 @@ def get_pipeline(conf_threshold: float = 0.25, iou_threshold: float = 0.45):
             )
             mat_clf = None
 
-        return Pipeline(segmenter, depth_est, mat_clf, config)
+        # Without it the card can still be marked by hand, so a missing file warns.
+        ref_cfg = config["models"]["reference"]
+        try:
+            ref_det = ReferenceDetector(resolve_weights(ref_cfg), ref_cfg["conf_threshold"])
+        except FileNotFoundError as exc:
+            logger.warning(f"Card detector unavailable: {exc}")
+            st.warning(
+                "Card detector weights unavailable, so the card has to be marked by hand. "
+                f"Build them with scripts/build_card_detector.py. ({exc})"
+            )
+            ref_det = None
+
+        return Pipeline(segmenter, depth_est, mat_clf, config, reference_detector=ref_det)
 
 
 # ── Helper: report and history payloads ────────────────────────────────────────
@@ -378,8 +392,9 @@ def page_analyze():
                     "Area, depth, volume, repair material and cost all come from the "
                     "reference object, so none of them can be computed for this photo. "
                     "Take it again with an ATM/KTP card or a Rp500 coin lying flat next "
-                    "to the pothole, fully visible."
+                    "to the pothole, fully visible, or mark the card by hand."
                 )
+                remeasure(pipeline, i, res)
             continue
 
         n_holes = len(res.potholes)
@@ -391,6 +406,8 @@ def page_analyze():
         with st.expander(label, expanded=(i == 0)):
             # Top row: annotated image
             st.image(res.annotated, caption="Detection Result (YOLO)", use_container_width=True)
+            st.caption("The red box is the card that sets the scale. Wrong one?")
+            remeasure(pipeline, i, res)
 
             st.markdown("---")
 

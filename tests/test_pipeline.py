@@ -217,6 +217,68 @@ check("a prediction below the threshold falls back to asphalt",
 check("a rejected prediction still reports what it scored",
       abs(unsure.potholes[0].surface_confidence - 0.40) < 1e-6)
 
+# ── Reference from a separate detector ────────────────────────────────────────
+# No pothole weight on disk was ever trained on a card, so the card comes from a second,
+# zero-shot detector. It is only consulted when the pothole model found no reference.
+class StubReferenceDetector:
+    def __init__(self, detection):
+        self.detection = detection
+        self.calls = 0
+
+    def detect(self, image):
+        self.calls += 1
+        return self.detection
+
+
+def card(bbox=(10, 10, 37, 27)):
+    x1, y1, x2, y2 = bbox
+    mask = np.zeros((IMAGE_SIZE, IMAGE_SIZE), dtype=np.uint8)
+    mask[y1:y2, x1:x2] = 1
+    return StubDetection(1, mask, bbox)
+
+
+def build_with(detections_reference, external=None, manual=None):
+    image, depth, detections = scene(1, with_reference=detections_reference)
+    pipeline = Pipeline(StubSegmenter(detections), StubDepthEstimator(depth), None, CONFIG,
+                        reference_detector=external)
+    return pipeline.analyze(image, reference_bbox=manual)
+
+
+external = StubReferenceDetector(card())
+from_external = build_with(False, external=external)
+check("a card found by the reference detector scales the photo", from_external.scaled)
+check("the reference detector's card gives the same 100 cm² as a built-in one",
+      from_external.scaled and abs(from_external.summary.area_cm2 - 100.0) < 0.01,
+      f"got {from_external.summary.area_cm2 if from_external.summary else None}")
+
+external = StubReferenceDetector(card((0, 0, 80, 60)))
+build_with(True, external=external)
+check("the reference detector is skipped when the pothole model already found a card",
+      external.calls == 0, f"called {external.calls} times")
+
+nothing = build_with(False, external=StubReferenceDetector(None))
+check("no card from either detector leaves the photo unscaled", not nothing.scaled)
+
+# ── Reference marked by hand ──────────────────────────────────────────────────
+manual = build_with(False, manual=(10, 10, 37, 27))
+check("a card box marked by hand scales the photo", manual.scaled)
+check("a hand-marked box measures like a detected one",
+      manual.scaled and abs(manual.summary.area_cm2 - 100.0) < 0.01,
+      f"got {manual.summary.area_cm2 if manual.summary else None}")
+
+# The user marks the box because the detector got it wrong, so the box must win.
+override = build_with(True, external=StubReferenceDetector(card((0, 0, 80, 60))),
+                      manual=(10, 10, 37, 27))
+check("a hand-marked box overrides any detected card",
+      override.scaled and abs(override.summary.area_cm2 - 100.0) < 0.01,
+      f"got {override.summary.area_cm2 if override.summary else None}")
+
+flat = build_with(False, manual=(50, 50, 50, 60))
+check("a hand-marked box with no area leaves the photo unscaled", not flat.scaled)
+
+outside = build_with(False, manual=(500, 500, 600, 600))
+check("a hand-marked box outside the photo leaves it unscaled", not outside.scaled)
+
 # ── Caller metadata ───────────────────────────────────────────────────────────
 check("metadata the caller fills in later starts empty",
       single.image_name == "unknown"

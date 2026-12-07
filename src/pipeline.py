@@ -6,14 +6,16 @@ and call `analyze` per image. Nothing in this module imports Streamlit, so the s
 serves the web app, a batch script, and the tests.
 """
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
+import cv2
 import numpy as np
 
 from src.core.calibration import Calibrator
 from src.core.repair_advisor import RepairAdvisor, RepairRecommendation
 from src.core.severity import SeverityClassifier, SeverityResult
 from src.core.volumetric import VolumetricCalculator, VolumetricResult
+from src.models.yolo_segmentation import Detection
 from src.utils.logger import setup_logger
 
 logger = setup_logger("Pipeline")
@@ -76,6 +78,23 @@ class AnalysisResult:
     db_id: Optional[int] = None
 
 
+def _box_reference(bbox, shape) -> Detection:
+    """A card box marked by hand, clipped to the photo.
+
+    A box with no area left after clipping gets an empty mask, which `analyze` already
+    treats as no reference.
+    """
+    height, width = shape
+    x1, x2 = sorted(int(v) for v in (bbox[0], bbox[2]))
+    y1, y2 = sorted(int(v) for v in (bbox[1], bbox[3]))
+    x1, x2 = max(0, x1), min(width, x2)
+    y1, y2 = max(0, y1), min(height, y2)
+    mask = np.zeros((height, width), dtype=np.uint8)
+    if x2 > x1 and y2 > y1:
+        mask[y1:y2, x1:x2] = 1
+    return Detection(REFERENCE_CLASS, "reference_object", 1.0, (x1, y1, x2, y2), mask)
+
+
 class Pipeline:
     """Turns a photo into measurements.
 
@@ -83,7 +102,8 @@ class Pipeline:
     `analyze` per image.
     """
 
-    def __init__(self, segmenter, depth_estimator, material_classifier, config: dict):
+    def __init__(self, segmenter, depth_estimator, material_classifier, config: dict,
+                 reference_detector=None):
         """
         Args:
             segmenter: PotholeSegmenter, already loaded.
@@ -92,8 +112,12 @@ class Pipeline:
                 is assumed to be asphalt, which changes only which repair material is
                 recommended.
             config: parsed config.yaml.
+            reference_detector: ReferenceDetector, or None. Asked for the card only when
+                the segmenter found none, since no pothole weight on disk was trained
+                on cards.
         """
         self.segmenter = segmenter
+        self.reference_detector = reference_detector
         self.depth_estimator = depth_estimator
         self.material_classifier = material_classifier
         self.calculator = VolumetricCalculator(
@@ -105,11 +129,16 @@ class Pipeline:
             config.get("models", {}).get("material", {}).get("confidence_threshold", 0.6)
         )
 
-    def analyze(self, image_rgb: np.ndarray) -> Optional[AnalysisResult]:
+    def analyze(self, image_rgb: np.ndarray,
+                reference_bbox: Optional[Tuple[int, int, int, int]] = None
+                ) -> Optional[AnalysisResult]:
         """Measure every pothole in one RGB image.
 
         Returns None when the image holds no pothole. Returns a result with
         `scaled=False` when it holds potholes but no reference object.
+
+        `reference_bbox` is a card box (x1, y1, x2, y2) marked by hand. It wins over any
+        detected card, because the user marks one when the detector got it wrong.
         """
         detection = self.segmenter.detect(image_rgb, visualize=True)
         potholes = [d for d in detection["detections"] if d.class_id == POTHOLE_CLASS]
@@ -117,12 +146,26 @@ class Pipeline:
             return None
 
         depth_map = self.depth_estimator.predict(image_rgb)
-        reference = self.segmenter.get_largest_detection(
-            detection["detections"], REFERENCE_CLASS
-        )
+        annotated = detection["annotated_image"]
+        if reference_bbox is not None:
+            reference = _box_reference(reference_bbox, image_rgb.shape[:2])
+            from_segmenter = False
+        else:
+            reference = self.segmenter.get_largest_detection(
+                detection["detections"], REFERENCE_CLASS
+            )
+            from_segmenter = reference is not None
+            if reference is None and self.reference_detector is not None:
+                reference = self.reference_detector.detect(image_rgb)
+        if reference is not None and not from_segmenter:
+            # The segmenter drew only its own detections; show the card that sets the
+            # scale so a wrong one can be caught and marked by hand.
+            annotated = annotated.copy()
+            x1, y1, x2, y2 = reference.bbox
+            cv2.rectangle(annotated, (x1, y1), (x2, y2), (255, 0, 0), 2)
 
         base = dict(
-            annotated=detection["annotated_image"],
+            annotated=annotated,
             depth_viz=self.depth_estimator.visualize_depth(depth_map),
             depth_raw=depth_map,
             original_rgb=image_rgb,

@@ -22,6 +22,14 @@ models:
     model_name: "depth-anything/Depth-Anything-V2-Small-hf"  # -hf variant for transformers
     device: "auto"  # auto, cuda, or cpu
 
+  reference:
+    # Zero-shot YOLO-World with "credit card" baked in, built by
+    # scripts/build_card_detector.py. No pothole weight was trained on a card.
+    weights_path: "models/weights/reference/card_world.pt"
+    hub_repo: "CHANGE-ME/infrasight-weights"
+    hub_file: "card_world.pt"
+    conf_threshold: 0.1
+
   material:
     weights_path: "models/weights/road_material/material_classifier_v1.pt"
     hub_repo: "CHANGE-ME/infrasight-weights"
