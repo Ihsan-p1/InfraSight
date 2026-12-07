@@ -30,7 +30,10 @@ class ReferenceDetector:
 
     def detect(self, image_rgb: np.ndarray) -> Optional[Detection]:
         """The largest card in the photo, or None."""
-        result = self.model.predict(image_rgb, conf=self.conf_threshold, verbose=False)[0]
+        # ultralytics reads a numpy array as BGR, as cv2.imread gives it. Passing RGB
+        # swaps red and blue against what the model trained on.
+        bgr = np.ascontiguousarray(image_rgb[..., ::-1])
+        result = self.model.predict(bgr, conf=self.conf_threshold, verbose=False)[0]
         if len(result.boxes) == 0:
             return None
 
