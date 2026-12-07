@@ -1,12 +1,14 @@
-"""Zero-shot card detector for the reference object.
+"""Card detector for the reference object.
 
-No pothole weight on disk was trained on a card, so the card comes from YOLO-World with
-its class text baked in by `scripts/build_card_detector.py`. It returns a box, and the
-box is used as the mask: a card is a rectangle, so a filled box is close to its outline
-when the photo is taken from above.
+No pothole weight on disk was trained on a card, so the card comes from a model of its
+own: the card segmenter trained by `scripts/train_card_detector.py`, or zero-shot
+YOLO-World built by `scripts/build_card_detector.py`. A segmentation model gives the
+card's own outline. A box-only model's box is used as the mask, which is close to the
+outline only when the card lies square to the frame.
 """
 from typing import Optional
 
+import cv2
 import numpy as np
 
 from src.models.yolo_segmentation import Detection
@@ -23,7 +25,8 @@ class ReferenceDetector:
 
         self.model = YOLO(weights_path)
         self.conf_threshold = conf_threshold
-        logger.info(f"Reference detector loaded, classes: {list(self.model.names.values())}")
+        logger.info(f"Reference detector loaded ({self.model.task}), "
+                    f"classes: {list(self.model.names.values())}")
 
     def detect(self, image_rgb: np.ndarray) -> Optional[Detection]:
         """The largest card in the photo, or None."""
@@ -31,15 +34,29 @@ class ReferenceDetector:
         if len(result.boxes) == 0:
             return None
 
-        boxes = result.boxes.xyxy.cpu().numpy()
-        areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
-        best = int(np.argmax(areas))
-        x1, y1, x2, y2 = (int(v) for v in boxes[best])
-        confidence = float(result.boxes.conf[best])
-
         height, width = image_rgb.shape[:2]
-        mask = np.zeros((height, width), dtype=np.uint8)
-        mask[max(0, y1):min(height, y2), max(0, x1):min(width, x2)] = 1
+        if result.masks is not None:
+            # masks.xy is already in photo pixels. masks.data is at the letterboxed
+            # input size, and stretching it to the photo shifts the outline.
+            # Filled at 1/16 px: a whole-pixel fill takes in every pixel the outline
+            # touches, which added 8 to 29% to card area on the synthetic val set.
+            masks = []
+            for polygon in result.masks.xy:
+                mask = np.zeros((height, width), dtype=np.uint8)
+                if len(polygon):
+                    cv2.fillPoly(mask, [np.round(polygon * 16).astype(np.int32)], 1, shift=4)
+                masks.append(mask)
+        else:
+            masks = []
+            for x1, y1, x2, y2 in result.boxes.xyxy.cpu().numpy().astype(int):
+                mask = np.zeros((height, width), dtype=np.uint8)
+                mask[max(0, y1):min(height, y2), max(0, x1):min(width, x2)] = 1
+                masks.append(mask)
+
+        best = int(np.argmax([m.sum() for m in masks]))
+        x1, y1, x2, y2 = (int(v) for v in result.boxes.xyxy[best].tolist())
+        confidence = float(result.boxes.conf[best])
         logger.info(f"Card found at {(x1, y1, x2, y2)}, confidence {confidence:.2f}")
-        return Detection(REFERENCE_CLASS, "reference_object", confidence,
-                         (x1, y1, x2, y2), mask)
+        # Named "card" so the pipeline scales it as one without guessing card or coin
+        # from the box's aspect ratio, which a turned card fails.
+        return Detection(REFERENCE_CLASS, "card", confidence, (x1, y1, x2, y2), masks[best])

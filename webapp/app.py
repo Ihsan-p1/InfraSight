@@ -208,12 +208,15 @@ def get_pipeline(conf_threshold: float = 0.25, iou_threshold: float = 0.45):
         # Without it the card can still be marked by hand, so a missing file warns.
         ref_cfg = config["models"]["reference"]
         try:
-            ref_det = ReferenceDetector(resolve_weights(ref_cfg), ref_cfg["conf_threshold"])
+            ref_det = ReferenceDetector(
+                resolve_weights(ref_cfg, ("weights_path", "weights_fallback")),
+                ref_cfg["conf_threshold"],
+            )
         except FileNotFoundError as exc:
             logger.warning(f"Card detector unavailable: {exc}")
             st.warning(
                 "Card detector weights unavailable, so the card has to be marked by hand. "
-                f"Build them with scripts/build_card_detector.py. ({exc})"
+                f"Train them with scripts/train_card_detector.py. ({exc})"
             )
             ref_det = None
 

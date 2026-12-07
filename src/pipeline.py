@@ -180,9 +180,14 @@ class Pipeline:
             logger.info("No usable reference object detected; reporting images only.")
             return AnalysisResult(scaled=False, **base)
 
-        reference_type = Calibrator.detect_reference_type(
-            reference.mask, reference.bbox
-        )
+        # A card detector knows it found a card. Asking the box's aspect ratio instead
+        # reads a card turned 45° as a coin, off by the 8x between their areas.
+        if getattr(reference, "class_name", None) == "card":
+            reference_type = "card"
+        else:
+            reference_type = Calibrator.detect_reference_type(
+                reference.mask, reference.bbox
+            )
         # A neighbouring hole inside this pothole's bounding box would otherwise count
         # as flat road when the ground plane is estimated.
         all_potholes = np.zeros_like(potholes[0].mask)

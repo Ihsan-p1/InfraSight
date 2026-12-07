@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -258,6 +259,24 @@ check("the reference detector is skipped when the pothole model already found a 
 
 nothing = build_with(False, external=StubReferenceDetector(None))
 check("no card from either detector leaves the photo unscaled", not nothing.scaled)
+
+# A card turned 45° has a near-square box, which the aspect-ratio rule reads as a coin
+# and scales by the coin's 5.73 cm² instead of 45.9. A card detector already knows.
+@dataclass
+class NamedDetection(StubDetection):
+    class_name: str = "card"
+
+
+turned = np.zeros((IMAGE_SIZE, IMAGE_SIZE), dtype=np.uint8)
+corners = cv2.boxPoints(((40, 40), (27, 17), 45)).astype(np.int32)
+cv2.fillPoly(turned, [corners], 1)
+x, y, w, h = cv2.boundingRect(corners)
+rotated = build_with(False, external=StubReferenceDetector(
+    NamedDetection(1, turned, (x, y, x + w, y + h))))
+expected = 1000 / (turned.sum() / 45.9)
+check("a turned card from the card detector is scaled as a card, not a coin",
+      rotated.scaled and abs(rotated.summary.area_cm2 - expected) < 0.01,
+      f"got {rotated.summary.area_cm2 if rotated.summary else None}, want {expected:.2f}")
 
 # ── Reference marked by hand ──────────────────────────────────────────────────
 manual = build_with(False, manual=(10, 10, 37, 27))

@@ -109,13 +109,28 @@ Train the segmentation model:
 python models/training/train_yolo.py
 ```
 
-Build the card detector. None of the pothole weights was trained on a card, so the card
-comes from zero-shot YOLO-World. This downloads about 25 MB of YOLO-World weights and
-1.2 GB of CLIP once. Without it the app still runs, and the card can be marked by hand.
+Train the card detector. None of the pothole weights was trained on a card, so the card
+has a segmenter of its own, trained on cards pasted onto road photos. Download
+`images/train/` and `yolo8Config.yaml` of the Apache-2.0
+[lambdaWalker/creditCardDetectionDS](https://huggingface.co/datasets/lambdaWalker/creditCardDetectionDS)
+into `data/raw/cards_synth/`, then:
 
 ```bash
-python scripts/build_card_detector.py
+python scripts/make_card_dataset.py     # 3000 train + 500 val road photos with a card
+python scripts/train_card_detector.py   # YOLOv8n-seg, 35 min on an RTX 3050
+python scripts/mine_card_negatives.py   # card-free photos it still fires on
+python scripts/train_card_detector.py --base models/weights/reference/card_seg.pt --epochs 30
 ```
+
+On 371 card-free test photos it had never seen, the mined negatives cut false cards
+from 36 to 2 at the app's threshold of 0.4. Recall on the synthetic val set is 93.6%,
+and the card's area comes out too large by a median 4% when the card is wider than a
+tenth of the photo, 7% at 6 to 10%, and 16% when smaller. No real card photo has been
+tested yet.
+
+`scripts/build_card_detector.py` builds a zero-shot YOLO-World fallback instead (25 MB
+of weights plus 1.2 GB of CLIP, once). Without either, the app still runs and the card
+can be marked by hand.
 
 Run the app:
 
