@@ -56,10 +56,16 @@ class ReferenceDetector:
                 mask[max(0, y1):min(height, y2), max(0, x1):min(width, x2)] = 1
                 masks.append(mask)
 
-        best = int(np.argmax([m.sum() for m in masks]))
+        # A card is preferred over a coin when both are in the photo: it is 8x larger,
+        # so its outline costs less relative error. Within a kind, the largest wins.
+        names = [self.model.names[int(c)] for c in result.boxes.cls]
+        kinds = ["coin" if "coin" in n.lower() else "card" for n in names]
+        best = max(range(len(masks)), key=lambda i: (kinds[i] == "card", masks[i].sum()))
         x1, y1, x2, y2 = (int(v) for v in result.boxes.xyxy[best].tolist())
         confidence = float(result.boxes.conf[best])
-        logger.info(f"Card found at {(x1, y1, x2, y2)}, confidence {confidence:.2f}")
-        # Named "card" so the pipeline scales it as one without guessing card or coin
-        # from the box's aspect ratio, which a turned card fails.
-        return Detection(REFERENCE_CLASS, "card", confidence, (x1, y1, x2, y2), masks[best])
+        logger.info(f"{kinds[best].title()} found at {(x1, y1, x2, y2)}, "
+                    f"confidence {confidence:.2f}")
+        # Named "card" or "coin" so the pipeline scales it as one, without guessing from
+        # the box's aspect ratio, which a turned card and a slanted coin both fail.
+        return Detection(REFERENCE_CLASS, kinds[best], confidence, (x1, y1, x2, y2),
+                         masks[best])

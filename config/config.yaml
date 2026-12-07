@@ -23,14 +23,15 @@ models:
     device: "auto"  # auto, cuda, or cpu
 
   reference:
-    # No pothole weight was trained on a card. card_seg.pt is a card segmenter trained
-    # on synthetic cards by scripts/train_card_detector.py; card_world.pt, zero-shot
-    # YOLO-World from scripts/build_card_detector.py, is the fallback.
+    # No pothole weight was trained on a card or coin. card_seg.pt segments both:
+    # synthetic cards and real coins, trained by scripts/train_card_detector.py.
+    # card_world.pt, zero-shot YOLO-World from scripts/build_card_detector.py, is
+    # the fallback.
     weights_path: "models/weights/reference/card_seg.pt"
     weights_fallback: "models/weights/reference/card_world.pt"
     hub_repo: "CHANGE-ME/infrasight-weights"
     hub_file: "card_seg.pt"
-    conf_threshold: 0.4
+    conf_threshold: 0.6
 
   material:
     weights_path: "models/weights/road_material/material_classifier_v1.pt"

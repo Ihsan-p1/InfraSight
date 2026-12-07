@@ -278,6 +278,19 @@ check("a turned card from the card detector is scaled as a card, not a coin",
       rotated.scaled and abs(rotated.summary.area_cm2 - expected) < 0.01,
       f"got {rotated.summary.area_cm2 if rotated.summary else None}, want {expected:.2f}")
 
+# The other way round: a coin seen at a slant is an ellipse whose box is 1.4 wide to 1
+# tall, which the aspect-ratio rule reads as a card and scales by 45.9 cm², 8x the coin.
+ellipse = np.zeros((IMAGE_SIZE, IMAGE_SIZE), dtype=np.uint8)
+cv2.ellipse(ellipse, (60, 60), (14, 10), 0, 0, 360, 1, -1)
+x, y, w, h = cv2.boundingRect(ellipse)
+slanted_coin = build_with(False, external=StubReferenceDetector(
+    NamedDetection(1, ellipse, (x, y, x + w, y + h), class_name="coin")))
+expected = 1000 / (ellipse.sum() / 5.73)
+check("a slanted coin from the reference detector is scaled as a coin, not a card",
+      slanted_coin.scaled and abs(slanted_coin.summary.area_cm2 - expected) < 0.01,
+      f"got {slanted_coin.summary.area_cm2 if slanted_coin.summary else None}, "
+      f"want {expected:.2f}")
+
 # ── Reference marked by hand ──────────────────────────────────────────────────
 manual = build_with(False, manual=(10, 10, 37, 27))
 check("a card box marked by hand scales the photo", manual.scaled)

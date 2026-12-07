@@ -180,10 +180,12 @@ class Pipeline:
             logger.info("No usable reference object detected; reporting images only.")
             return AnalysisResult(scaled=False, **base)
 
-        # A card detector knows it found a card. Asking the box's aspect ratio instead
-        # reads a card turned 45° as a coin, off by the 8x between their areas.
-        if getattr(reference, "class_name", None) == "card":
-            reference_type = "card"
+        # A reference detector knows whether it found a card or a coin. Asking the
+        # box's aspect ratio instead reads a card turned 45° as a coin, and a coin seen
+        # at a slant as a card, each off by the 8x between their areas.
+        named = {"card": "card", "coin": "coin_rp500"}
+        if getattr(reference, "class_name", None) in named:
+            reference_type = named[reference.class_name]
         else:
             reference_type = Calibrator.detect_reference_type(
                 reference.mask, reference.bbox
