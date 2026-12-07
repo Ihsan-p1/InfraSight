@@ -94,6 +94,33 @@ check("a smaller reference object makes the same pothole measure smaller",
       coin.area_cm2 < graded.area_cm2,
       f"coin {coin.area_cm2:.2f} vs card {graded.area_cm2:.2f}")
 
+# ── Ground plane under perspective ────────────────────────────────────────────
+# A road photographed at a slant gets nearer toward the bottom of the frame, so inverse
+# depth climbs with the row. Every pothole weight on disk is detection-only, so the mask
+# is the whole box and no road is left inside it. The ground plane then came from the
+# card alone, and the depth followed wherever the card lay: 0 cm with the card far up
+# the frame, 11 cm with it near the camera, for the same hole in one real photo.
+def slanted_scene(card_rows):
+    rows = np.arange(200, dtype=np.float32)[:, None]
+    depth = np.repeat(0.5 + 0.004 * rows, 200, axis=1)
+    hole = np.zeros((200, 200), dtype=np.uint8)
+    hole[100:140, 100:125] = 1  # the box itself, as a detection-only model gives it
+    depth[hole == 1] -= 0.3
+    card = np.zeros((200, 200), dtype=np.uint8)
+    card[card_rows[0]:card_rows[1], 10:37] = 1
+    return depth, card, hole, (100, 100, 125, 140)
+
+
+depth, card, hole, bbox = slanted_scene((10, 27))
+far = calc.calculate_volume(hole, card, bbox, depth, "card")
+depth, card, hole, bbox = slanted_scene((170, 187))
+near = calc.calculate_volume(hole, card, bbox, depth, "card")
+check("slanted road: depth does not depend on where the card lies",
+      abs(far.avg_depth_cm - near.avg_depth_cm) < 0.05,
+      f"card far {far.avg_depth_cm:.2f} cm, card near {near.avg_depth_cm:.2f} cm")
+check("slanted road: depth comes from the road around the hole",
+      2.5 < near.avg_depth_cm < 4.5, f"got {near.avg_depth_cm:.2f} cm, sunk 3 cm")
+
 empty = np.zeros((200, 200), dtype=np.uint8)
 try:
     calc.calculate_volume(empty, ref, bbox, depth, "card")

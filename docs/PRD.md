@@ -239,7 +239,7 @@ Precondition: at least one analysis has been saved.
 | FR-02 | Produce a relative depth map for the image | `src/models/depth_estimation.py` |
 | FR-03 | Tell a card from a coin by bounding box aspect ratio, above 1.3 means card | `src/core/calibration.py` |
 | FR-04 | Convert pixel area to cm² using the reference object's known area | `src/core/calibration.py` |
-| FR-05 | Estimate the ground plane from reference depth plus intact road inside the bbox | `src/core/volumetric.py` |
+| FR-05 | Estimate the ground plane from intact road in a ring around the pothole, the card only when the ring is empty | `src/core/volumetric.py` |
 | FR-06 | Estimate the pothole bottom from the deepest 10% of masked pixels | `src/core/volumetric.py` |
 | FR-07 | Convert normalized depth difference to cm with a calibration constant, default 30.0 | `src/core/volumetric.py` |
 | FR-08 | Compute volume as area times average depth | `src/core/volumetric.py` |

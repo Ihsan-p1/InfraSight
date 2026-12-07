@@ -163,8 +163,10 @@ beside a reference card. `docs/PRD.md` records this as limitation L2.
 
 The heuristic compares the road surface against the floor of the hole:
 
-1. Estimate the ground plane from the reference object plus the healthy asphalt around the
-   pothole, excluding any neighbouring pothole in the same bounding box.
+1. Estimate the ground plane from the healthy asphalt in a ring around the pothole,
+   excluding any neighbouring pothole. The card is left out: on a road shot at a slant
+   its depth belongs to where the card lies, and including it made the same hole read
+   0 cm or 11 cm depending on where the card was.
 2. Estimate the bottom from the deepest 10% of pixels inside the mask.
 3. Take the signed difference. A negative result means the mask or the depth map is wrong
    for that photo, so it reports zero rather than a sign-flipped depth.

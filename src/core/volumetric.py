@@ -56,7 +56,8 @@ class VolumetricCalculator:
         REFINED ALGORITHM (Heuristic for Relative Depth):
         
         1. GROUND PLANE ESTIMATION (d_surface)
-           - Combine reference object depth + healthy asphalt around pothole
+           - Healthy asphalt in a ring around the pothole; the card only if the ring
+             is empty
            - This represents our "zero level" (flat road)
         
         2. POTHOLE BOTTOM ESTIMATION (d_bottom)
@@ -158,47 +159,47 @@ class VolumetricCalculator:
         exclude_mask: Optional[np.ndarray] = None
     ) -> float:
         """
-        Estimate ground plane depth by combining:
-        - Reference object depth
-        - Healthy asphalt around pothole (inside bbox but outside any pothole mask)
+        Estimate ground plane depth from the healthy asphalt in a ring around the
+        pothole: its box grown by a quarter of its longer side, less this pothole and
+        any other damage.
+
+        The card is not part of it. A road photographed at a slant sits at a different
+        depth in every row, so the card's depth is the road's depth where the card
+        lies, not where the hole is. With detection-only weights the mask fills the
+        whole box, the old inside-the-box road sample was empty, and the card alone
+        set the plane: the same hole read 0 cm with the card far up the frame and
+        11 cm with it near the camera. The card is used only when the ring is empty.
 
         Args:
             exclude_mask: other damage in the frame, typically the union of the
-                remaining pothole masks. A neighbouring hole inside this pothole's
-                bounding box would otherwise count as flat road and pull the ground
-                plane down toward hole level, understating the depth.
+                remaining pothole masks. A neighbouring hole in the ring would
+                otherwise count as flat road and pull the ground plane down toward
+                hole level, understating the depth.
 
         Returns:
-            Average ground plane depth value
+            Median ground plane depth value
         """
-        # Get reference object depths
-        ref_depths = depth_map[reference_mask == 1]
-
-        # Get healthy asphalt depths
         x1, y1, x2, y2 = pothole_bbox
-        bbox_mask = np.zeros_like(pothole_mask)
-        bbox_mask[y1:y2, x1:x2] = 1
+        height, width = pothole_mask.shape
+        margin = max(5, int(0.25 * max(x2 - x1, y2 - y1)))
+        ring = np.zeros_like(pothole_mask, dtype=bool)
+        ring[max(0, y1 - margin):min(height, y2 + margin),
+             max(0, x1 - margin):min(width, x2 + margin)] = True
 
-        # Healthy asphalt = inside bbox, outside this pothole and any other damage
-        healthy_asphalt_mask = (bbox_mask == 1) & (pothole_mask == 0)
+        # Healthy asphalt = in the ring, outside this pothole and any other damage
+        ring &= (pothole_mask == 0)
         if exclude_mask is not None:
-            healthy_asphalt_mask &= (exclude_mask == 0)
-        asphalt_depths = depth_map[healthy_asphalt_mask]
-        
-        # Combine both sources
-        all_surface_depths = np.concatenate([ref_depths, asphalt_depths])
-        
-        if len(all_surface_depths) == 0:
-            # Fallback: use only reference
-            if len(ref_depths) > 0:
-                return np.mean(ref_depths)
-            else:
+            ring &= (exclude_mask == 0)
+        asphalt_depths = depth_map[ring]
+
+        if len(asphalt_depths) == 0:
+            ref_depths = depth_map[reference_mask == 1]
+            if len(ref_depths) == 0:
                 raise ValueError("Cannot estimate ground plane: no reference data")
-        
+            return np.median(ref_depths)
+
         # Use median for robustness against outliers
-        d_surface = np.median(all_surface_depths)
-        
-        return d_surface
+        return np.median(asphalt_depths)
     
     def _estimate_pothole_bottom(
         self,
