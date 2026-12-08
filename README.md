@@ -210,6 +210,7 @@ No framework. Each file is a script that prints its checks and exits non-zero on
 python tests/test_pipeline.py                 # end to end with stub models, no GPU needed
 python tests/test_volumetric_calibration.py   # area, depth axis, mesh direction, unit conversion
 python tests/test_severity_repair.py          # severity levels and repair costs
+python tests/test_segmenter_colour.py         # the pothole model gets BGR, as trained
 ```
 
 `test_pipeline.py` drives the real pipeline with stub models, so it runs in under a second
