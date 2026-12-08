@@ -130,17 +130,26 @@ python scripts/add_coin_photos.py       # real coins as class 1, its test split 
 python scripts/train_card_detector.py --base models/weights/reference/card_seg.pt --epochs 40
 python scripts/add_a4_photos.py         # real A4 sheets as class 2, split by scene
 python scripts/train_card_detector.py --base models/weights/reference/card_seg.pt --epochs 40
+python scripts/add_real_cards.py        # real cards from MIDV-500, 53 min to retrain
+python scripts/train_card_detector.py --base models/weights/reference/card_seg.pt --epochs 30
 ```
 
 About a fifth of the source A4 outlines sit beside the sheet, not on it, so
 `add_a4_photos.py` leaves out any photo whose outline is no brighter than the road
 around it: 43 of 235. At the app's threshold of 0.6, on real test photos: an A4 sheet
-found in 49 of 49, its area off by a median 6% (p90 17%); a coin in 27 of 28, off by a
-median 19% (p90 58%), since coins are about 21 px across; no false reference in 117
-coin-free photos and 4 in 371 other road photos. Card recall on the synthetic val set
-is 96%, area off by 10%. An A4 sheet is the most accurate reference, a coin the least.
-No real card photo has been tested yet. A box marked by hand is less exact than a
-detected outline: on a slanted sheet the box is larger than the sheet.
+found in 49 of 49, its area off by a median 6% (p90 15%); a coin in 27 of 28, off by a
+median 19% (p90 37%), since coins are about 21 px across; no false reference in 117
+coin-free photos and 6 in 371 other road photos. Card recall on the synthetic val set
+is 97%, area off by 11%.
+
+Real cards: trained on synthetic renders alone, the detector found 20 of 60 held-out
+real cards pasted on road photos at 40 px (a card about 1 m away) and 1 of 60 close-ups.
+`add_real_cards.py` adds a real mock ID card from MIDV-500 (Hugging Face
+`Noaman/midv500`, one card design): now 55 of 60 at 40 px, area off by a median 19%,
+and 60 of 60 close-ups. The held-out photos show the same card design as training, so
+a KTP or bank card is still untested. An A4 sheet is the most accurate reference, a coin
+the least. A box marked by hand is less exact than a detected outline: on a slanted
+sheet the box is larger than the sheet.
 
 `scripts/build_card_detector.py` builds a zero-shot YOLO-World fallback instead (25 MB
 of weights plus 1.2 GB of CLIP, once). Without either, the app still runs and the card
