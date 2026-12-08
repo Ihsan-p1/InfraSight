@@ -78,7 +78,8 @@ Precondition: the photo shows at least one pothole with a card or coin lying fla
 
 1. The inspector opens the Analyze page and uploads one JPG or PNG.
 2. The inspector presses START BATCH ANALYSIS.
-3. YOLOv8m-seg segments the potholes and the reference object.
+3. A YOLO model finds the potholes, and a separate segmenter finds the reference object:
+   an A4 sheet, an ATM/KTP card or a Rp500 coin.
 4. Depth Anything V2 Small produces a relative depth map.
 5. The system derives pixels per cm² from the reference object mask and its known real area.
 6. The system estimates the ground plane, then the pothole bottom, then the depth between them.
@@ -93,7 +94,7 @@ Postcondition: one history row exists and a PDF can be downloaded.
 Exceptions:
 
 - No pothole detected. The system warns, names the file, and suggests lowering the confidence threshold. No row is written.
-- No reference object detected. The system shows the detection and the depth map, states that measurement needs a card or coin, and writes no row. See UC-11.
+- No reference object detected. The system shows the detection and the depth map, states that measurement needs an A4 sheet, card or coin, and writes no row. See UC-11.
 - Any other failure. The file is skipped with an error message and the rest of the batch continues.
 
 ### UC-02 Analyze several photos in one run
@@ -215,7 +216,7 @@ Precondition: the photo shows a pothole, but no card or coin was detected.
 1. The system segments the potholes and builds the depth map as usual.
 2. The system stops before the calibration step.
 3. The system shows the annotated image and the relative depth map, both labelled as unscaled.
-4. The system explains that area, depth, volume, material, and cost all come from the reference object and asks for a re-shoot with a card or coin lying flat and fully visible.
+4. The system explains that area, depth, volume, material, and cost all come from the reference object and asks for a re-shoot with an A4 sheet, card or coin lying flat and fully visible, or for the reference to be marked by hand.
 5. Nothing is written to the database.
 
 Every figure in cm traces back to the reference object's known real area. Producing
@@ -235,9 +236,9 @@ Precondition: at least one analysis has been saved.
 
 | ID | Requirement | Implemented in |
 |----|-------------|----------------|
-| FR-01 | Segment potholes and reference objects from an RGB image | `src/models/yolo_segmentation.py` |
+| FR-01 | Detect potholes in an RGB image, and segment the reference object with a model of its own | `src/models/yolo_segmentation.py`, `src/models/reference_detector.py` |
 | FR-02 | Produce a relative depth map for the image | `src/models/depth_estimation.py` |
-| FR-03 | Tell a card from a coin by bounding box aspect ratio, above 1.3 means card | `src/core/calibration.py` |
+| FR-03 | Take the reference kind (A4, card, coin) from the detector or the user; the aspect ratio rule, above 1.3 means card, is only the fallback | `src/pipeline.py`, `src/core/calibration.py` |
 | FR-04 | Convert pixel area to cm² using the reference object's known area | `src/core/calibration.py` |
 | FR-05 | Estimate the ground plane from intact road in a ring around the pothole, the card only when the ring is empty | `src/core/volumetric.py` |
 | FR-06 | Estimate the pothole bottom from the deepest 10% of masked pixels | `src/core/volumetric.py` |

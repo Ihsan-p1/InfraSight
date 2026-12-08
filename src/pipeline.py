@@ -78,8 +78,11 @@ class AnalysisResult:
     db_id: Optional[int] = None
 
 
-def _box_reference(bbox, shape) -> Detection:
-    """A card box marked by hand, clipped to the photo.
+def _box_reference(bbox, shape, kind: str = "card") -> Detection:
+    """A reference box marked by hand, clipped to the photo.
+
+    `kind` is "card", "coin" or "a4", as the user picked it. Guessing it from the box's
+    aspect ratio would read an A4 sheet (1.41) as a card, 14x off.
 
     A box with no area left after clipping gets an empty mask, which `analyze` already
     treats as no reference.
@@ -92,7 +95,7 @@ def _box_reference(bbox, shape) -> Detection:
     mask = np.zeros((height, width), dtype=np.uint8)
     if x2 > x1 and y2 > y1:
         mask[y1:y2, x1:x2] = 1
-    return Detection(REFERENCE_CLASS, "reference_object", 1.0, (x1, y1, x2, y2), mask)
+    return Detection(REFERENCE_CLASS, kind, 1.0, (x1, y1, x2, y2), mask)
 
 
 class Pipeline:
@@ -130,15 +133,16 @@ class Pipeline:
         )
 
     def analyze(self, image_rgb: np.ndarray,
-                reference_bbox: Optional[Tuple[int, int, int, int]] = None
-                ) -> Optional[AnalysisResult]:
+                reference_bbox: Optional[Tuple[int, int, int, int]] = None,
+                reference_kind: str = "card") -> Optional[AnalysisResult]:
         """Measure every pothole in one RGB image.
 
         Returns None when the image holds no pothole. Returns a result with
         `scaled=False` when it holds potholes but no reference object.
 
-        `reference_bbox` is a card box (x1, y1, x2, y2) marked by hand. It wins over any
-        detected card, because the user marks one when the detector got it wrong.
+        `reference_bbox` is a reference box (x1, y1, x2, y2) marked by hand, and
+        `reference_kind` says whether it is a "card", "coin" or "a4". It wins over any
+        detected reference, because the user marks one when the detector got it wrong.
         """
         detection = self.segmenter.detect(image_rgb, visualize=True)
         potholes = [d for d in detection["detections"] if d.class_id == POTHOLE_CLASS]
@@ -148,7 +152,7 @@ class Pipeline:
         depth_map = self.depth_estimator.predict(image_rgb)
         annotated = detection["annotated_image"]
         if reference_bbox is not None:
-            reference = _box_reference(reference_bbox, image_rgb.shape[:2])
+            reference = _box_reference(reference_bbox, image_rgb.shape[:2], reference_kind)
             from_segmenter = False
         else:
             reference = self.segmenter.get_largest_detection(
@@ -180,7 +184,7 @@ class Pipeline:
             logger.info("No usable reference object detected; reporting images only.")
             return AnalysisResult(scaled=False, **base)
 
-        # A reference detector knows whether it found a card or a coin. Asking the
+        # A reference detector, or the user, knows which reference it is. Asking the
         # box's aspect ratio instead reads a card turned 45° as a coin, and a coin seen
         # at a slant as a card, each off by the 8x between their areas.
         named = {"card": "card", "coin": "coin_rp500", "a4": "a4_paper"}

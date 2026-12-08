@@ -316,7 +316,7 @@ def page_analyze():
                     batch_results.append(res)
                     st.warning(
                         f"{file.name}: found {res.pothole_count} pothole(s) but no "
-                        "reference object. Measurements need a card or coin lying flat "
+                        "reference object. Measurements need an A4 sheet, card or coin flat "
                         "beside the pothole for scale, so no size figures were produced."
                     )
                     progress.progress((i + 1) / len(files))
@@ -394,8 +394,8 @@ def page_analyze():
                 st.warning(
                     "Area, depth, volume, repair material and cost all come from the "
                     "reference object, so none of them can be computed for this photo. "
-                    "Take it again with an ATM/KTP card or a Rp500 coin lying flat next "
-                    "to the pothole, fully visible, or mark the card by hand."
+                    "Take it again with an A4 sheet, an ATM/KTP card or a Rp500 coin flat "
+                    "next to the pothole, fully visible, or mark the reference by hand."
                 )
                 remeasure(pipeline, i, res)
             continue
@@ -409,7 +409,7 @@ def page_analyze():
         with st.expander(label, expanded=(i == 0)):
             # Top row: annotated image
             st.image(res.annotated, caption="Detection Result (YOLO)", use_container_width=True)
-            st.caption("The red box is the card that sets the scale. Wrong one?")
+            st.caption("The red box is the reference that sets the scale. Wrong one?")
             remeasure(pipeline, i, res)
 
             st.markdown("---")
@@ -675,7 +675,7 @@ def main():
         st.markdown("---")
         st.info(
             "**How to Use:**\n\n"
-            "1. Upload pothole photos. A card or coin must lie flat next to the pothole, "
+            "1. Upload pothole photos. An A4 sheet, card or coin must lie flat by the pothole, "
             "fully visible. Every measurement in cm is derived from it.\n"
             "2. Press **START BATCH ANALYSIS**.\n"
             "3. View 3D visualization, metrics, and repair recommendations per pothole.\n"

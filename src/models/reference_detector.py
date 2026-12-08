@@ -1,10 +1,10 @@
-"""Card detector for the reference object.
+"""Detector for the reference object: an A4 sheet, a card or a coin.
 
-No pothole weight on disk was trained on a card, so the card comes from a model of its
-own: the card segmenter trained by `scripts/train_card_detector.py`, or zero-shot
-YOLO-World built by `scripts/build_card_detector.py`. A segmentation model gives the
-card's own outline. A box-only model's box is used as the mask, which is close to the
-outline only when the card lies square to the frame.
+No pothole weight on disk was trained on a reference, so it comes from a model of its
+own: the segmenter trained by `scripts/train_card_detector.py`, or zero-shot YOLO-World
+built by `scripts/build_card_detector.py`. A segmentation model gives the object's own
+outline. A box-only model's box is used as the mask, which is close to the outline only
+when the object lies square to the frame.
 """
 from typing import Optional
 
@@ -29,7 +29,7 @@ class ReferenceDetector:
                     f"classes: {list(self.model.names.values())}")
 
     def detect(self, image_rgb: np.ndarray) -> Optional[Detection]:
-        """The largest card in the photo, or None."""
+        """The most useful reference in the photo, or None."""
         # ultralytics reads a numpy array as BGR, as cv2.imread gives it. Passing RGB
         # swaps red and blue against what the model trained on.
         bgr = np.ascontiguousarray(image_rgb[..., ::-1])
@@ -68,7 +68,7 @@ class ReferenceDetector:
         confidence = float(result.boxes.conf[best])
         logger.info(f"{kinds[best].title()} found at {(x1, y1, x2, y2)}, "
                     f"confidence {confidence:.2f}")
-        # Named "card" or "coin" so the pipeline scales it as one, without guessing from
-        # the box's aspect ratio, which a turned card and a slanted coin both fail.
+        # Named "a4", "card" or "coin" so the pipeline scales it as one, without guessing
+        # from the box's aspect ratio, which a turned card and a slanted coin both fail.
         return Detection(REFERENCE_CLASS, kinds[best], confidence, (x1, y1, x2, y2),
                          masks[best])

@@ -132,12 +132,15 @@ python scripts/add_a4_photos.py         # real A4 sheets as class 2, split by sc
 python scripts/train_card_detector.py --base models/weights/reference/card_seg.pt --epochs 40
 ```
 
-At the app's threshold of 0.6, on real test photos: an A4 sheet found in 45 of 58, its
-area off by a median 6% (p90 19%); a coin in 26 of 28, off by a median 17% (p90 50%),
-since coins are about 21 px across; 1 false reference in 117 coin-free photos and 3 in
-371 other road photos. Card recall on the synthetic val set is 94%, area off by 10%. An
-A4 sheet is the most accurate reference, a coin the least. No real card photo has been
-tested yet.
+About a fifth of the source A4 outlines sit beside the sheet, not on it, so
+`add_a4_photos.py` leaves out any photo whose outline is no brighter than the road
+around it: 43 of 235. At the app's threshold of 0.6, on real test photos: an A4 sheet
+found in 49 of 49, its area off by a median 6% (p90 17%); a coin in 27 of 28, off by a
+median 19% (p90 58%), since coins are about 21 px across; no false reference in 117
+coin-free photos and 4 in 371 other road photos. Card recall on the synthetic val set
+is 96%, area off by 10%. An A4 sheet is the most accurate reference, a coin the least.
+No real card photo has been tested yet. A box marked by hand is less exact than a
+detected outline: on a slanted sheet the box is larger than the sheet.
 
 `scripts/build_card_detector.py` builds a zero-shot YOLO-World fallback instead (25 MB
 of weights plus 1.2 GB of CLIP, once). Without either, the app still runs and the card

@@ -315,6 +315,22 @@ check("a hand-marked box overrides any detected card",
       override.scaled and abs(override.summary.area_cm2 - 100.0) < 0.01,
       f"got {override.summary.area_cm2 if override.summary else None}")
 
+# A hand-marked box says which reference it is. An A4 sheet's box is 1.41 wide to 1
+# tall, which the aspect-ratio rule reads as a card: 45.9 cm² instead of 623.7, 14x off.
+image, depth, detections = scene(1, with_reference=False)
+hand_a4 = Pipeline(StubSegmenter(detections), StubDepthEstimator(depth), None, CONFIG
+                   ).analyze(image, reference_bbox=(10, 10, 70, 52), reference_kind="a4")
+expected = 1000 / (60 * 42 / 623.7)
+check("a hand-marked A4 sheet scales by the sheet, not as a card",
+      hand_a4.scaled and abs(hand_a4.summary.area_cm2 - expected) < 0.01,
+      f"got {hand_a4.summary.area_cm2 if hand_a4.summary else None}, want {expected:.2f}")
+hand_coin = Pipeline(StubSegmenter(detections), StubDepthEstimator(depth), None, CONFIG
+                     ).analyze(image, reference_bbox=(10, 10, 24, 20), reference_kind="coin")
+expected = 1000 / (14 * 10 / 5.73)
+check("a hand-marked coin scales as a coin even when its box is not square",
+      hand_coin.scaled and abs(hand_coin.summary.area_cm2 - expected) < 0.01,
+      f"got {hand_coin.summary.area_cm2 if hand_coin.summary else None}, want {expected:.2f}")
+
 flat = build_with(False, manual=(50, 50, 50, 60))
 check("a hand-marked box with no area leaves the photo unscaled", not flat.scaled)
 

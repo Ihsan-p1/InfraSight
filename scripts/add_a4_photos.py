@@ -28,6 +28,25 @@ def ahash(image: np.ndarray) -> np.ndarray:
     return (gray > gray.mean()).flatten().astype(np.int16)
 
 
+def on_white_sheet(image: np.ndarray, label_line: str, margin: int = 25) -> bool:
+    """Whether a label's outline sits on something brighter than the road around it.
+
+    About a fifth of the source outlines sit beside the sheet, not on it: seen by eye on
+    3 of the 6 distinct test photos the first A4 model missed. A white sheet on asphalt
+    reads well above its surroundings; a shaded sheet can fail this and be dropped too,
+    which costs a photo, while a misplaced outline costs a wrong lesson.
+    """
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    h, w = gray.shape
+    points = (np.array(label_line.split()[1:], float).reshape(-1, 2) * [w, h]).astype(np.int32)
+    inside = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(inside, [points], 1)
+    ring = cv2.dilate(inside, np.ones((41, 41), np.uint8)) - inside
+    if inside.sum() == 0 or ring.sum() == 0:
+        return False
+    return gray[inside == 1].mean() >= gray[ring == 1].mean() + margin
+
+
 def split_of(scene: int) -> str:
     bucket = zlib.crc32(str(scene).encode()) % 10
     return "test" if bucket < 2 else "val" if bucket < 3 else "train"
@@ -39,7 +58,7 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "data/processed/card_seg")
     args = parser.parse_args()
 
-    scenes, counts = [], {}
+    scenes, counts, dropped = [], {}, 0
     for image_path in sorted(args.source.glob("*/*/images/*.jpg")):
         project = image_path.parents[2]
         names = yaml.safe_load((project / "data.yaml").read_text())["names"]
@@ -61,6 +80,11 @@ def main():
         scale = LONG_SIDE / max(image.shape[:2])
         if scale < 1:
             image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        # Scene first, then this check: dropping a photo must not shift which split
+        # the remaining scenes land in.
+        if not all(on_white_sheet(image, line) for line in kept):
+            dropped += 1
+            continue
         name = f"a4_{project.name}_{image_path.stem}"[:120]
         images = args.out / "images" / split
         labels = args.out / "labels" / split
@@ -70,7 +94,8 @@ def main():
         (labels / f"{name}.txt").write_text("\n".join(kept) + "\n" if kept else "")
         counts[split] = counts.get(split, 0) + 1
 
-    print(f"{len(scenes)} scenes; photos per split {counts}")
+    print(f"{len(scenes)} scenes; photos per split {counts}; "
+          f"{dropped} left out with an A4 outline off the sheet")
     data = yaml.safe_load((args.out / "data.yaml").read_text())
     data["names"] = {0: "card", 1: "coin", 2: "a4"}
     (args.out / "data.yaml").write_text(yaml.safe_dump(data))
