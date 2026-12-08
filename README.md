@@ -109,13 +109,16 @@ Train the segmentation model:
 python models/training/train_yolo.py
 ```
 
-Train the reference detector, which finds a card or a coin. None of the pothole weights
-was trained on either. Cards come from the Apache-2.0
+Train the reference detector, which finds a card, a coin or an A4 sheet. None of the
+pothole weights was trained on any of them. Cards come from the Apache-2.0
 [lambdaWalker/creditCardDetectionDS](https://huggingface.co/datasets/lambdaWalker/creditCardDetectionDS)
 (download `images/train/` and `yolo8Config.yaml` into `data/raw/cards_synth/`), pasted
 onto road photos. Coins come from real photos: the CC BY 4.0 Roboflow set
 [nguyen-nhut-nhut/yolo_v8_segmentation](https://universe.roboflow.com/nguyen-nhut-nhut/yolo_v8_segmentation),
-fetched with a free Roboflow key in `.env` as `ROBOFLOW_API_KEY`.
+fetched with a free Roboflow key in `.env` as `ROBOFLOW_API_KEY`. A4 sheets come from
+real phone photos too: three CC BY 4.0 Roboflow projects by saras-project
+(`pothole_dataset-t60ki`, `pothole_annotations-qgrp7`, `pothole_dataset_annotations`),
+unzipped under `data/raw/pothole_a4/`.
 
 ```bash
 python scripts/make_card_dataset.py     # 3000 train + 500 val road photos with a card
@@ -125,13 +128,16 @@ python scripts/train_card_detector.py --base models/weights/reference/card_seg.p
 python scripts/fetch_coin_dataset.py --version 16
 python scripts/add_coin_photos.py       # real coins as class 1, its test split as test
 python scripts/train_card_detector.py --base models/weights/reference/card_seg.pt --epochs 40
+python scripts/add_a4_photos.py         # real A4 sheets as class 2, split by scene
+python scripts/train_card_detector.py --base models/weights/reference/card_seg.pt --epochs 40
 ```
 
-At the app's threshold of 0.6 it found a coin in 26 of the 28 real test photos that
-hold one, with no false reference in the other 117. On 371 real photos with neither,
-3 got a false card. Card recall on the synthetic val set is 95%. Coins are small in
-these photos, about 21 px across, so a coin's area is off by a median 18% (p90 52%)
-against 10% for a card: prefer a card. No real card photo has been tested yet.
+At the app's threshold of 0.6, on real test photos: an A4 sheet found in 45 of 58, its
+area off by a median 6% (p90 19%); a coin in 26 of 28, off by a median 17% (p90 50%),
+since coins are about 21 px across; 1 false reference in 117 coin-free photos and 3 in
+371 other road photos. Card recall on the synthetic val set is 94%, area off by 10%. An
+A4 sheet is the most accurate reference, a coin the least. No real card photo has been
+tested yet.
 
 `scripts/build_card_detector.py` builds a zero-shot YOLO-World fallback instead (25 MB
 of weights plus 1.2 GB of CLIP, once). Without either, the app still runs and the card

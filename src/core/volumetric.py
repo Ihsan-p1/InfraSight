@@ -19,7 +19,7 @@ class VolumetricResult:
     max_depth_cm: float
     volume_cm3: float
     confidence: str  # 'High' or 'Low'
-    reference_type: str  # 'card' or 'coin_rp500'
+    reference_type: str  # 'card', 'coin_rp500' or 'a4_paper'
 
 
 class VolumetricCalculator:
@@ -80,7 +80,7 @@ class VolumetricCalculator:
             reference_mask: Binary mask (H, W) of reference object
             pothole_bbox: Bounding box (x1, y1, x2, y2) of pothole
             depth_map: Relative depth map (H, W) - normalized [0, 1]
-            reference_type: 'card' or 'coin_rp500'. Its real area comes from
+            reference_type: 'card', 'coin_rp500' or 'a4_paper'. Its real area comes from
                 Calibrator, so the type and the area cannot fall out of step.
             exclude_mask: other potholes in the frame, so a neighbour inside this
                 pothole's bounding box is not mistaken for flat road.
@@ -139,7 +139,7 @@ class VolumetricCalculator:
         volume_cm3 = pothole_area_cm2 * real_depth_cm
         
         # Confidence based on reference type
-        confidence = 'High' if reference_type == 'card' else 'Low'
+        confidence = Calibrator.get_confidence_level(reference_type)
         
         return VolumetricResult(
             area_cm2=pothole_area_cm2,

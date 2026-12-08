@@ -1,0 +1,81 @@
+"""Add the real A4-sheet photos to the reference detector's data set as a third class.
+
+data/raw/pothole_a4 holds three CC BY 4.0 Roboflow projects by saras-project, phone
+photos of potholes with an A4 sheet beside them. The projects overlap: 235 photos, 128
+distinct scenes. Each scene goes to one split only, so the same road never sits in
+train and test. Photos are shrunk to 1280 px on the long side; the detector trains at
+640 and the originals are 5712 px.
+
+Run after add_coin_photos.py, from the repo root:
+    python scripts/add_a4_photos.py
+"""
+import argparse
+import zlib
+from pathlib import Path
+
+import cv2
+import numpy as np
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+A4 = 2
+LONG_SIDE = 1280
+
+
+def ahash(image: np.ndarray) -> np.ndarray:
+    gray = cv2.resize(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (16, 16),
+                      interpolation=cv2.INTER_AREA)
+    return (gray > gray.mean()).flatten().astype(np.int16)
+
+
+def split_of(scene: int) -> str:
+    bucket = zlib.crc32(str(scene).encode()) % 10
+    return "test" if bucket < 2 else "val" if bucket < 3 else "train"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--source", type=Path, default=ROOT / "data/raw/pothole_a4")
+    parser.add_argument("--out", type=Path, default=ROOT / "data/processed/card_seg")
+    args = parser.parse_args()
+
+    scenes, counts = [], {}
+    for image_path in sorted(args.source.glob("*/*/images/*.jpg")):
+        project = image_path.parents[2]
+        names = yaml.safe_load((project / "data.yaml").read_text())["names"]
+        a4_class = names.index("A4 paper")
+        label = image_path.parents[1] / "labels" / f"{image_path.stem}.txt"
+        lines = label.read_text().splitlines() if label.exists() else []
+        kept = [f"{A4} " + " ".join(l.split()[1:]) for l in lines
+                if l.split() and int(l.split()[0]) == a4_class]
+
+        image = cv2.imread(str(image_path))
+        h = ahash(image)
+        # 20 of 256 bits: the same scene from another project or another frame
+        match = next((i for i, s in enumerate(scenes) if np.abs(s - h).sum() <= 20), None)
+        if match is None:
+            scenes.append(h)
+            match = len(scenes) - 1
+        split = split_of(match)
+
+        scale = LONG_SIDE / max(image.shape[:2])
+        if scale < 1:
+            image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        name = f"a4_{project.name}_{image_path.stem}"[:120]
+        images = args.out / "images" / split
+        labels = args.out / "labels" / split
+        images.mkdir(parents=True, exist_ok=True)
+        labels.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(images / f"{name}.jpg"), image, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        (labels / f"{name}.txt").write_text("\n".join(kept) + "\n" if kept else "")
+        counts[split] = counts.get(split, 0) + 1
+
+    print(f"{len(scenes)} scenes; photos per split {counts}")
+    data = yaml.safe_load((args.out / "data.yaml").read_text())
+    data["names"] = {0: "card", 1: "coin", 2: "a4"}
+    (args.out / "data.yaml").write_text(yaml.safe_dump(data))
+    print(f"Updated {args.out / 'data.yaml'}")
+
+
+if __name__ == "__main__":
+    main()

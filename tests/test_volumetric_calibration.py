@@ -202,6 +202,13 @@ except ValueError:
     check("an empty reference mask is rejected", True)
 
 check("a card reference is high confidence", Calibrator.get_confidence_level("card") == "High")
+# An A4 sheet is 21 x 29.7 cm, ISO 216.
+check("an A4 sheet scales by 623.7 cm²",
+      abs(Calibrator.get_reference_specs("a4_paper")["area_cm2"] - 623.7) < 1e-6)
+check("an A4 reference is high confidence",
+      Calibrator.get_confidence_level("a4_paper") == "High")
+a4_result = calc.calculate_volume(hole, ref, bbox, depth, "a4_paper")
+check("volume reports an A4 reference as high confidence", a4_result.confidence == "High")
 check("a coin reference is low confidence",
       Calibrator.get_confidence_level("coin_rp500") == "Low")
 

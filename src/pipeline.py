@@ -183,7 +183,7 @@ class Pipeline:
         # A reference detector knows whether it found a card or a coin. Asking the
         # box's aspect ratio instead reads a card turned 45° as a coin, and a coin seen
         # at a slant as a card, each off by the 8x between their areas.
-        named = {"card": "card", "coin": "coin_rp500"}
+        named = {"card": "card", "coin": "coin_rp500", "a4": "a4_paper"}
         if getattr(reference, "class_name", None) in named:
             reference_type = named[reference.class_name]
         else:

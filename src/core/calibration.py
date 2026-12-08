@@ -25,6 +25,15 @@ class Calibrator:
         'area_cm2': 5.73,  # π × (1.35)²
         'aspect_ratio': 1.0
     }
+
+    # ISO 216 A4. Only the reference detector names one; the aspect-ratio rule in
+    # detect_reference_type never returns it, since A4's 1.41 sits between card and coin.
+    A4_SPECS = {
+        'width': 21.0,
+        'height': 29.7,
+        'area_cm2': 623.7,  # 21 × 29.7
+        'aspect_ratio': 29.7 / 21.0  # ~1.41
+    }
     
     @staticmethod
     def detect_reference_type(
@@ -71,6 +80,8 @@ class Calibrator:
             return Calibrator.CARD_SPECS
         elif ref_type == 'coin_rp500':
             return Calibrator.COIN_SPECS
+        elif ref_type == 'a4_paper':
+            return Calibrator.A4_SPECS
         else:
             raise ValueError(f"Unknown reference type: {ref_type}")
     
@@ -123,16 +134,16 @@ class Calibrator:
     def get_confidence_level(ref_type: str) -> str:
         """
         Get confidence level based on reference object type
-        CARD = High (easier detection, larger)
+        CARD, A4 = High (easier detection, larger)
         COIN = Low (harder detection, smaller)
-        
+
         Args:
             ref_type: Reference object type
-            
+
         Returns:
             'High' or 'Low'
         """
-        return 'High' if ref_type == 'card' else 'Low'
+        return 'High' if ref_type in ('card', 'a4_paper') else 'Low'
 
 
 if __name__ == "__main__":

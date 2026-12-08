@@ -291,6 +291,16 @@ check("a slanted coin from the reference detector is scaled as a coin, not a car
       f"got {slanted_coin.summary.area_cm2 if slanted_coin.summary else None}, "
       f"want {expected:.2f}")
 
+# An A4 sheet is the third reference: its 623.7 cm² scales the photo.
+sheet = np.zeros((IMAGE_SIZE, IMAGE_SIZE), dtype=np.uint8)
+sheet[10:52, 10:70] = 1
+a4 = build_with(False, external=StubReferenceDetector(
+    NamedDetection(1, sheet, (10, 10, 70, 52), class_name="a4")))
+expected = 1000 / (sheet.sum() / 623.7)
+check("an A4 sheet from the reference detector scales the photo by its own area",
+      a4.scaled and abs(a4.summary.area_cm2 - expected) < 0.01,
+      f"got {a4.summary.area_cm2 if a4.summary else None}, want {expected:.2f}")
+
 # ── Reference marked by hand ──────────────────────────────────────────────────
 manual = build_with(False, manual=(10, 10, 37, 27))
 check("a card box marked by hand scales the photo", manual.scaled)

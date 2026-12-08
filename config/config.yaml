@@ -23,8 +23,8 @@ models:
     device: "auto"  # auto, cuda, or cpu
 
   reference:
-    # No pothole weight was trained on a card or coin. card_seg.pt segments both:
-    # synthetic cards and real coins, trained by scripts/train_card_detector.py.
+    # No pothole weight was trained on a reference. card_seg.pt segments synthetic
+    # cards, real coins and real A4 sheets, trained by scripts/train_card_detector.py.
     # card_world.pt, zero-shot YOLO-World from scripts/build_card_detector.py, is
     # the fallback.
     weights_path: "models/weights/reference/card_seg.pt"
