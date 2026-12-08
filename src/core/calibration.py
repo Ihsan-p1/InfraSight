@@ -35,6 +35,31 @@ class Calibrator:
         'aspect_ratio': 29.7 / 21.0  # ~1.41
     }
     
+    # A 35 mm-equivalent focal length is given against the full-frame diagonal.
+    FULL_FRAME_DIAGONAL_MM = 43.27
+    # Assumed when a photo's EXIF has no focal length: a typical phone main camera
+    # (Estimate, not measured on any phone). Results built on it are rated low confidence.
+    DEFAULT_FOCAL_35MM = 26.0
+
+    @staticmethod
+    def camera_distance_m(mask: np.ndarray, ref_type: str, image_shape: Tuple[int, int],
+                          focal_35mm: float) -> float:
+        """Distance from the camera to the reference, in metres, by the pinhole model.
+
+        The focal length in pixels is the 35 mm-equivalent focal length scaled from the
+        full-frame diagonal to the photo's diagonal; the reference's real size over its
+        size in pixels turns that into a distance. A tilted reference covers fewer
+        pixels than its full area and so reads a little too far away.
+        """
+        specs = Calibrator.get_reference_specs(ref_type)
+        reference_pixels = np.sum(mask)
+        if reference_pixels == 0:
+            raise ValueError("Reference mask is empty")
+        height, width = image_shape
+        focal_px = focal_35mm / Calibrator.FULL_FRAME_DIAGONAL_MM * math.hypot(width, height)
+        px_per_cm = math.sqrt(reference_pixels / specs['area_cm2'])
+        return focal_px / px_per_cm / 100.0
+
     @staticmethod
     def detect_reference_type(
         mask: np.ndarray,

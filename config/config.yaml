@@ -54,7 +54,8 @@ reference_objects:
 
 # Calibration
 volumetric:
-  calibration_constant: 30.0  # Empirical: multiply normalized depth to get cm
+  calibration_constant: 8.46  # cm per unit of raw inverse-depth difference at 1 m; times camera distance squared. Fitted on PothRGBD
+  max_camera_distance_m: 1.5  # The constant above holds only this close (PothRGBD p90 1.45 m); farther photos are not measured
   depth_percentile: 10  # Use bottom 10% deepest pixels for pothole depth
   min_pothole_area_px: 100  # Minimum pothole area in pixels
 

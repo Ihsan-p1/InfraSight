@@ -242,7 +242,7 @@ Precondition: at least one analysis has been saved.
 | FR-04 | Convert pixel area to cm² using the reference object's known area | `src/core/calibration.py` |
 | FR-05 | Estimate the ground plane from intact road in a ring around the pothole, the card only when the ring is empty | `src/core/volumetric.py` |
 | FR-06 | Estimate the pothole bottom from the deepest 10% of masked pixels | `src/core/volumetric.py` |
-| FR-07 | Convert normalized depth difference to cm with a calibration constant, default 30.0 | `src/core/volumetric.py` |
+| FR-07 | Convert the raw depth difference to cm with a calibration constant (8.46) times the camera distance squared; refuse photos taken from beyond 1.5 m | `src/core/volumetric.py`, `src/pipeline.py` |
 | FR-08 | Compute volume as area times average depth | `src/core/volumetric.py` |
 | FR-09 | Score severity as 0.40 depth plus 0.30 area plus 0.30 volume, mapped to four levels | `src/core/severity.py` |
 | FR-10 | Recommend one of three FHWA repair methods by severity, depth, and volume | `src/core/repair_advisor.py` |
@@ -288,10 +288,11 @@ the system.
 mask while keeping the card's real area, so it reported exactly 45.9 cm² every time. The
 system now stops before calibration and says why. See UC-11 and FR-20.
 
-**L2. The calibration constant is a guess.** The default of 30.0 was never fitted to
-measured potholes. `set_calibration_constant()` exists and documents the fitting
-procedure, but nothing in the repository performs it. Every depth and volume figure
-inherits this uncertainty, so NFR-01 remains unproven.
+**L2. The depth calibration is fitted on one dataset only.** The constant 8.46 was fitted
+on PothRGBD (RealSense depth, photos from 0.5 to 1.5 m): median error 1.9 cm with the
+sensor's camera distance. The app's distance comes from the reference and the focal
+length instead, which no dataset on hand can check, and the constant does not transfer
+to photos taken from farther away, which are therefore refused. NFR-01 remains unproven.
 
 **L3. Closed.** `_estimate_pothole_bottom` used to read the highest depth values as the
 deepest pixels while `max_depth_cm` read the lowest, so the two disagreed.
@@ -398,11 +399,11 @@ Only one is left. Three others were settled on 2026-09-06: the depth axis was me
 rather than argued about, unscaled photos now refuse to report cm figures, and CSV export
 was added because it cost three lines.
 
-1. **How is the calibration constant fitted?** No ground truth exists yet. The three
-   pothole datasets in `data/raw/` are YOLO format, a class index and box coordinates
-   with no depth or volume field, so none of them can fit the constant. Whether any
-   public dataset carries measured pothole volume has not been checked, and that search
-   is worth doing before spending a day photographing.
+1. **How is the calibration constant fitted?** On PothRGBD (GitHub `ymyurdakul/PData`,
+   no licence file, so private evaluation only), by the median ratio of sensor depth to
+   raw depth difference times camera distance squared. Still open: checking the
+   reference-and-focal-length distance against truth, which needs phone photos with both
+   a reference object and a measured depth.
 
    The fallback that does not depend on the search: a container of known dimensions
    placed on the road beside a reference card, photographed from several distances and

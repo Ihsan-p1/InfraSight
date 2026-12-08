@@ -69,6 +69,12 @@ class AnalysisResult:
     scaled: bool
     potholes: List[PotholeResult] = field(default_factory=list)
     summary: Optional[AnalysisSummary] = None
+    # Why an unscaled result was not measured, worded for the person reading the app.
+    unscaled_reason: str = ""
+
+    # The photo's 35 mm-equivalent focal length from EXIF, or None. Kept so a re-measure
+    # with a hand-marked reference scales depth the same way.
+    focal_length_35mm: Optional[float] = None
 
     # Filled in by the caller after analysis: where the image came from and went.
     image_name: str = "unknown"
@@ -126,6 +132,7 @@ class Pipeline:
         self.calculator = VolumetricCalculator(
             config["volumetric"]["calibration_constant"]
         )
+        self.max_camera_distance_m = config["volumetric"].get("max_camera_distance_m", 1.5)
         self.severity = SeverityClassifier()
         self.advisor = RepairAdvisor()
         self.material_threshold = (
@@ -134,7 +141,8 @@ class Pipeline:
 
     def analyze(self, image_rgb: np.ndarray,
                 reference_bbox: Optional[Tuple[int, int, int, int]] = None,
-                reference_kind: str = "card") -> Optional[AnalysisResult]:
+                reference_kind: str = "card",
+                focal_length_35mm: Optional[float] = None) -> Optional[AnalysisResult]:
         """Measure every pothole in one RGB image.
 
         Returns None when the image holds no pothole. Returns a result with
@@ -143,13 +151,18 @@ class Pipeline:
         `reference_bbox` is a reference box (x1, y1, x2, y2) marked by hand, and
         `reference_kind` says whether it is a "card", "coin" or "a4". It wins over any
         detected reference, because the user marks one when the detector got it wrong.
+
+        `focal_length_35mm` comes from the photo's EXIF. With the reference's size it
+        gives the camera distance that scales depth. Without it a typical phone lens is
+        assumed and every pothole is rated low confidence.
         """
         detection = self.segmenter.detect(image_rgb, visualize=True)
         potholes = [d for d in detection["detections"] if d.class_id == POTHOLE_CLASS]
         if not potholes:
             return None
 
-        depth_map = self.depth_estimator.predict(image_rgb)
+        depth_map = self.depth_estimator.predict_raw(image_rgb)
+        depth_display = (depth_map - depth_map.min()) / (np.ptp(depth_map) + 1e-8)
         annotated = detection["annotated_image"]
         if reference_bbox is not None:
             reference = _box_reference(reference_bbox, image_rgb.shape[:2], reference_kind)
@@ -170,10 +183,11 @@ class Pipeline:
 
         base = dict(
             annotated=annotated,
-            depth_viz=self.depth_estimator.visualize_depth(depth_map),
-            depth_raw=depth_map,
+            depth_viz=self.depth_estimator.visualize_depth(depth_display),
+            depth_raw=depth_display,
             original_rgb=image_rgb,
             pothole_count=len(potholes),
+            focal_length_35mm=focal_length_35mm,
         )
 
         # Every figure in cm traces back to the reference object's known real area.
@@ -182,7 +196,8 @@ class Pipeline:
         # to calibrate against, and dividing by it would raise out of the whole photo.
         if reference is None or np.sum(reference.mask) == 0:
             logger.info("No usable reference object detected; reporting images only.")
-            return AnalysisResult(scaled=False, **base)
+            return AnalysisResult(scaled=False, unscaled_reason="No reference object",
+                                  **base)
 
         # A reference detector, or the user, knows which reference it is. Asking the
         # box's aspect ratio instead reads a card turned 45° as a coin, and a coin seen
@@ -200,6 +215,26 @@ class Pipeline:
         for pothole in potholes:
             all_potholes |= pothole.mask
 
+        focal_known = focal_length_35mm is not None and focal_length_35mm > 0
+        camera_distance_m = Calibrator.camera_distance_m(
+            reference.mask, reference_type, image_rgb.shape[:2],
+            focal_length_35mm if focal_known else Calibrator.DEFAULT_FOCAL_35MM,
+        )
+        if not focal_known:
+            logger.info("No focal length in EXIF; assuming a typical phone lens.")
+        if camera_distance_m > self.max_camera_distance_m:
+            # The depth constant was fitted on photos from 0.5 to 1.5 m. Real A4 photos
+            # from a median 2.6 m read a median 29 cm deep: the model's scale shifts with
+            # the scene, so past the fitted range the number would be invented.
+            return AnalysisResult(
+                scaled=False,
+                unscaled_reason=(
+                    f"Taken from about {camera_distance_m:.1f} m; depth is calibrated "
+                    f"only up to {self.max_camera_distance_m:.1f} m"
+                ),
+                **base,
+            )
+
         measured = [
             self._measure(
                 pothole,
@@ -208,9 +243,14 @@ class Pipeline:
                 depth_map,
                 image_rgb,
                 others=(all_potholes & ~pothole.mask.astype(bool)).astype(np.uint8),
+                camera_distance_m=camera_distance_m,
             )
             for pothole in potholes
         ]
+        if not focal_known:
+            # Depth goes with distance squared, so a guessed lens 15% off is 32% off.
+            for result in measured:
+                result.volumetric.confidence = "Low"
 
         return AnalysisResult(
             scaled=True,
@@ -220,10 +260,10 @@ class Pipeline:
         )
 
     def _measure(self, pothole, reference_mask, reference_type, depth_map, image_rgb,
-                 others=None):
+                 others=None, camera_distance_m=1.0):
         volumetric = self.calculator.calculate_volume(
             pothole.mask, reference_mask, pothole.bbox, depth_map, reference_type,
-            exclude_mask=others,
+            exclude_mask=others, camera_distance_m=camera_distance_m,
         )
 
         surface_type, surface_confidence = self._classify_surface(

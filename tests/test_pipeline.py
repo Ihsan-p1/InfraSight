@@ -60,7 +60,7 @@ class StubDepthEstimator:
     def __init__(self, depth_map):
         self.depth_map = depth_map
 
-    def predict(self, image):
+    def predict_raw(self, image):
         return self.depth_map
 
     @staticmethod
@@ -108,12 +108,22 @@ def scene(n_potholes=1, with_reference=True):
     return image, depth, detections
 
 
-def build(n_potholes=1, with_reference=True, material=None):
+def focal_for_distance(metres, ref_px=459, ref_cm2=45.9):
+    """The 35 mm-equivalent focal length that puts the reference `metres` from the camera.
+
+    Depth scales with the camera distance squared, so the tests pin the distance at 1 m
+    by default and the 0.3 dip still reads as 3 cm.
+    """
+    px_per_cm = (ref_px / ref_cm2) ** 0.5
+    return metres * 100 * px_per_cm * 43.27 / (IMAGE_SIZE * 2 ** 0.5)
+
+
+def build(n_potholes=1, with_reference=True, material=None, focal=focal_for_distance(1.0)):
     image, depth, detections = scene(n_potholes, with_reference)
     pipeline = Pipeline(
         StubSegmenter(detections), StubDepthEstimator(depth), material, CONFIG
     )
-    return pipeline.analyze(image)
+    return pipeline.analyze(image, focal_length_35mm=focal)
 
 
 # ── No pothole ────────────────────────────────────────────────────────────────
@@ -336,6 +346,38 @@ check("a hand-marked box with no area leaves the photo unscaled", not flat.scale
 
 outside = build_with(False, manual=(500, 500, 600, 600))
 check("a hand-marked box outside the photo leaves it unscaled", not outside.scaled)
+
+# ── Camera distance ───────────────────────────────────────────────────────────
+# Depth Anything's output has no unit and its scale changes from photo to photo. On
+# PothRGBD's 1082 holes one constant gave Spearman 0.21; scaling the difference by the
+# camera distance squared gave 0.83. The distance comes from the reference's pixel size
+# and the focal length in the photo's EXIF.
+far_photo = build(focal=focal_for_distance(1.4))
+check("a hole 1.4 times as far reads 1.96 times the depth for the same dip",
+      abs(far_photo.summary.avg_depth_cm - 5.88) < 0.01,
+      f"got {far_photo.summary.avg_depth_cm:.4f}, want 5.88")
+check("a photo with a known focal length keeps the card's high confidence",
+      far_photo.potholes[0].volumetric.confidence == "High")
+check("the focal length travels with the result so a re-measure can reuse it",
+      abs(far_photo.focal_length_35mm - focal_for_distance(1.4)) < 1e-9)
+
+# The constant was fitted on photos taken from 0.5 to 1.5 m. Real A4 photos taken from a
+# median 2.6 m read a median 29 cm deep, because the model's scale changes with the
+# scene. Past the fitted range the photo is left unmeasured instead.
+too_far = build(focal=focal_for_distance(2.0))
+check("a photo taken from beyond the calibrated distance is not measured",
+      too_far.scaled is False and too_far.potholes == [] and too_far.summary is None)
+check("an unmeasured far photo says why",
+      "2.0 m" in too_far.unscaled_reason, f"got {too_far.unscaled_reason!r}")
+check("a photo with no reference says that is why",
+      "reference" in unscaled.unscaled_reason.lower(), f"got {unscaled.unscaled_reason!r}")
+
+no_exif = build(focal=None)
+check("a photo with no focal length in its EXIF still gets measured",
+      no_exif.scaled and no_exif.summary.avg_depth_cm > 0)
+check("a photo with no focal length reports low confidence",
+      no_exif.potholes[0].volumetric.confidence == "Low",
+      f"got {no_exif.potholes[0].volumetric.confidence}")
 
 # ── Caller metadata ───────────────────────────────────────────────────────────
 check("metadata the caller fills in later starts empty",

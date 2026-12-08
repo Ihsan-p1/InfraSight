@@ -32,7 +32,7 @@ from src.models.material_classifier import MaterialClassifier
 from src.core.history_manager       import HistoryManager
 from src.core.report_generator      import ReportGenerator
 from src.visualization.mesh_engine  import Mesh3DVisualizer
-from src.utils.gps_utils            import extract_gps
+from src.utils.gps_utils            import extract_gps, focal_length_35mm
 from src.utils.logger               import setup_logger
 from src.utils.weights              import resolve_from_config as resolve_weights
 
@@ -301,10 +301,10 @@ def page_analyze():
 
         for i, file in enumerate(files):
             status.text(f"Processing {file.name} ({i + 1}/{len(files)})…")
-            img_np = np.array(Image.open(file).convert("RGB"))
+            img_np = np.array((pil_img := Image.open(file)).convert("RGB"))
 
             try:
-                res = pipeline.analyze(img_np)
+                res = pipeline.analyze(img_np, focal_length_35mm=focal_length_35mm(pil_img))
                 if res is None:
                     st.warning(f"{file.name}: No potholes detected (conf > {conf_t})")
                     progress.progress((i + 1) / len(files))
@@ -315,9 +315,9 @@ def page_analyze():
                 if not res.scaled:
                     batch_results.append(res)
                     st.warning(
-                        f"{file.name}: found {res.pothole_count} pothole(s) but no "
-                        "reference object. Measurements need an A4 sheet, card or coin flat "
-                        "beside the pothole for scale, so no size figures were produced."
+                        f"{file.name}: found {res.pothole_count} pothole(s) but measured none. "
+                        f"{res.unscaled_reason}. Retake it from about 1 m with an A4 sheet, "
+                        "card or coin flat beside the pothole."
                     )
                     progress.progress((i + 1) / len(files))
                     continue
@@ -383,7 +383,7 @@ def page_analyze():
             label = (
                 f"📸 {res.image_name}  —  "
                 f"{res.pothole_count} pothole(s) detected  —  "
-                f"No reference object, not measured"
+                f"{res.unscaled_reason}, not measured"
             )
             with st.expander(label, expanded=(i == 0)):
                 st.image(res.annotated, caption="Detection Result (YOLO)",
@@ -392,10 +392,10 @@ def page_analyze():
                          caption="Relative depth map (no scale, cannot be read in cm)",
                          use_container_width=True)
                 st.warning(
-                    "Area, depth, volume, repair material and cost all come from the "
-                    "reference object, so none of them can be computed for this photo. "
-                    "Take it again with an A4 sheet, an ATM/KTP card or a Rp500 coin flat "
-                    "next to the pothole, fully visible, or mark the reference by hand."
+                    "Area, depth, volume, repair material and cost all come from a "
+                    "reference object seen from up close, so none can be computed here. "
+                    "Take it again from about 1 m with an A4 sheet, an ATM/KTP card or a "
+                    "Rp500 coin flat next to the pothole, or mark the reference by hand."
                 )
                 remeasure(pipeline, i, res)
             continue

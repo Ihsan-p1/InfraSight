@@ -51,7 +51,8 @@ def remeasure(pipeline, i: int, res) -> None:
     if marked is None:
         return
     bbox, kind = marked
-    new = pipeline.analyze(res.original_rgb, reference_bbox=bbox, reference_kind=kind)
+    new = pipeline.analyze(res.original_rgb, reference_bbox=bbox, reference_kind=kind,
+                           focal_length_35mm=res.focal_length_35mm)
     if new is None:
         st.error("No pothole found at the current Confidence Threshold.")
         return

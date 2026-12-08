@@ -212,6 +212,26 @@ check("volume reports an A4 reference as high confidence", a4_result.confidence 
 check("a coin reference is low confidence",
       Calibrator.get_confidence_level("coin_rp500") == "Low")
 
+# ── Camera distance ───────────────────────────────────────────────────────────
+# A 300 x 400 photo has a 500 px diagonal; at 43.27 mm (the full-frame diagonal) the
+# focal length is also 500 px. The card covers 10 px per cm², 3.162 px per cm, so it
+# sits 500 / 3.162 = 158.1 cm from the camera.
+card_10 = np.zeros((300, 400), dtype=np.uint8)
+card_10[10:27, 10:37] = 1  # 459 px over 45.9 cm²
+distance = Calibrator.camera_distance_m(card_10, "card", (300, 400), 43.27)
+check("camera distance comes from the reference's size and the focal length",
+      abs(distance - 1.5811) < 1e-3, f"got {distance:.4f} m")
+check("a longer lens puts the same reference farther away",
+      Calibrator.camera_distance_m(card_10, "card", (300, 400), 86.54) > distance)
+
+far = calc.calculate_volume(hole, ref, bbox, depth, "card", camera_distance_m=2.0)
+near = calc.calculate_volume(hole, ref, bbox, depth, "card", camera_distance_m=1.0)
+check("depth scales with the camera distance squared",
+      abs(far.avg_depth_cm - 4 * near.avg_depth_cm) < 1e-6,
+      f"2 m {far.avg_depth_cm:.4f} cm, 1 m {near.avg_depth_cm:.4f} cm")
+check("max depth scales the same way",
+      abs(far.max_depth_cm - 4 * near.max_depth_cm) < 1e-6)
+
 # ── Report ────────────────────────────────────────────────────────────────────
 failed = [r for r in results if not r[1]]
 

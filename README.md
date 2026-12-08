@@ -167,11 +167,14 @@ nine other scripts from earlier training runs.
 | Resident memory | 723 MB with all three models loaded, 1210 MB peak on a 4032 px photo |
 | Volume accuracy | not measured |
 
-The volume target of ±30% is a design goal, not a result. The calibration constant in
-`config/config.yaml` has never been fitted against known volumes, so every depth, volume,
-material quantity, and cost figure carries unknown error. Fitting it needs photos of
-objects whose volume is already known, such as a measured container standing on the road
-beside a reference card. `docs/PRD.md` records this as limitation L2.
+The volume target of ±30% is a design goal, not a result. The depth constant (8.46) was
+fitted on PothRGBD, 1082 potholes with RealSense depth as truth: with the sensor's own
+camera distance, the median depth error was 1.9 cm (32%) on the half it was not fitted
+on, against 3.8 cm for the old fixed constant. In the app the distance comes from the
+reference object and the photo's focal length, and that step has not been checked against
+truth. The constant holds only for photos taken from up to 1.5 m: real A4 photos from a
+median 2.6 m read a median 29 cm deep, so the app now refuses those. `docs/PRD.md`
+records this as limitation L2.
 
 ## How the volume is calculated
 
@@ -184,7 +187,10 @@ The heuristic compares the road surface against the floor of the hole:
 2. Estimate the bottom from the deepest 10% of pixels inside the mask.
 3. Take the signed difference. A negative result means the mask or the depth map is wrong
    for that photo, so it reports zero rather than a sign-flipped depth.
-4. Multiply by the calibration constant to get centimetres.
+4. Multiply by the calibration constant and by the camera distance squared to get
+   centimetres. The distance comes from the reference's size in pixels and the focal
+   length in the photo's EXIF (26 mm assumed, and low confidence, when there is none).
+   Photos taken from farther than 1.5 m are not measured.
 5. Multiply the area in cm² by the depth in cm.
 
 Depth Anything V2 emits inverse depth, so a smaller value sits farther from the camera and

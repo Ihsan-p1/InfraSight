@@ -26,18 +26,22 @@ class VolumetricCalculator:
     """
     Calculate pothole volume using Surface vs Bottom heuristic
     
-    IMPORTANT: This uses RELATIVE depth (not metric), calibrated with empirical constant
-    Expected accuracy: ±30% (acceptable for monocular depth estimation MVP)
+    IMPORTANT: This uses RELATIVE depth (not metric). The difference in the model's raw
+    inverse depth is turned into cm by an empirical constant times the camera distance
+    squared: for small depth steps, distance change = distance^2 x inverse-depth change.
     """
-    
-    def __init__(self, calibration_constant: float = 30.0):
+
+    def __init__(self, calibration_constant: float = 8.46):
         """
         Initialize calculator
-        
+
         Args:
-            calibration_constant: Empirical constant to convert normalized depth to cm
-                                 Must be tuned with 3-5 manual ground truth measurements
-                                 Default: 30.0 (multiply normalized depth by 30 to get cm)
+            calibration_constant: cm of depth per unit of raw inverse-depth difference at
+                1 m from the camera. 8.46 was fitted on PothRGBD (1082 potholes, RealSense
+                depth as truth, Depth Anything V2 Small): median error 1.9 cm on the
+                half it was not fitted on, against a median true depth of 5.8 cm. That
+                used the sensor's camera distance; the app's distance comes from the
+                reference and the focal length, whose error is not measured yet.
         """
         self.calibration_constant = calibration_constant
     
@@ -48,7 +52,8 @@ class VolumetricCalculator:
         pothole_bbox: Tuple[int, int, int, int],
         depth_map: np.ndarray,
         reference_type: str,
-        exclude_mask: Optional[np.ndarray] = None
+        exclude_mask: Optional[np.ndarray] = None,
+        camera_distance_m: float = 1.0
     ) -> VolumetricResult:
         """
         Calculate volumetric measurements using SURFACE vs BOTTOM approach
@@ -67,7 +72,7 @@ class VolumetricCalculator:
            - depth_diff_normalized = d_surface - d_bottom, floored at zero
         
         4. CALIBRATION TO REAL-WORLD
-           - real_depth_cm = depth_diff_normalized × calibration_constant
+           - real_depth_cm = depth_diff × calibration_constant × camera_distance_m²
         
         5. AREA CALCULATION
            - Convert pixel area to cm² using reference object
@@ -79,11 +84,13 @@ class VolumetricCalculator:
             pothole_mask: Binary mask (H, W) of pothole
             reference_mask: Binary mask (H, W) of reference object
             pothole_bbox: Bounding box (x1, y1, x2, y2) of pothole
-            depth_map: Relative depth map (H, W) - normalized [0, 1]
+            depth_map: Raw relative inverse depth (H, W) from the model, not min-max
+                normalized: normalizing rescales every photo differently.
             reference_type: 'card', 'coin_rp500' or 'a4_paper'. Its real area comes from
                 Calibrator, so the type and the area cannot fall out of step.
             exclude_mask: other potholes in the frame, so a neighbour inside this
                 pothole's bounding box is not mistaken for flat road.
+            camera_distance_m: camera to road, from Calibrator.camera_distance_m.
 
         Returns:
             VolumetricResult with measurements
@@ -120,13 +127,15 @@ class VolumetricCalculator:
             depth_diff_normalized = 0.0
 
         # Step 4: CALIBRATION TO REAL-WORLD
-        # CRITICAL: This constant must be empirically tuned!
-        real_depth_cm = depth_diff_normalized * self.calibration_constant
+        # The same step in inverse depth is a bigger step in distance the farther the
+        # camera is: d(distance) = distance^2 x d(inverse depth).
+        cm_per_unit = self.calibration_constant * camera_distance_m ** 2
+        real_depth_cm = depth_diff_normalized * cm_per_unit
 
         # Max depth uses the single deepest pixel, which is the smallest value.
         pothole_depths = depth_map[pothole_mask == 1]
         max_depth_normalized = max(0.0, float(d_surface - np.min(pothole_depths)))
-        max_depth_cm = max_depth_normalized * self.calibration_constant
+        max_depth_cm = max_depth_normalized * cm_per_unit
         
         # Step 5: AREA CALCULATION
         # Calibrator owns the pixel-to-cm conversion. Repeating the arithmetic here
@@ -241,7 +250,7 @@ class VolumetricCalculator:
         Workflow:
         1. Measure 3-5 potholes manually (tape measure)
         2. Run system on same potholes
-        3. Calculate: constant = manual_depth_cm / normalized_depth
+        3. Calculate: constant = manual_depth_cm / (raw depth difference x distance_m^2)
         4. Average the constants
         5. Set here
         
@@ -275,7 +284,7 @@ if __name__ == "__main__":
     bbox = (250, 200, 400, 300)
     
     # Calculate
-    calculator = VolumetricCalculator(calibration_constant=30.0)
+    calculator = VolumetricCalculator()
     result = calculator.calculate_volume(
         pothole_mask=pothole_mask,
         reference_mask=reference_mask,
