@@ -675,8 +675,8 @@ def main():
         st.markdown("---")
         st.info(
             "**How to Use:**\n\n"
-            "1. Upload pothole photos. An A4 sheet, card or coin must lie flat by the pothole, "
-            "fully visible. Every measurement in cm is derived from it.\n"
+            "1. Upload photos taken from about 1 m, straight from the phone camera. Lay an A4 "
+            "sheet flat by the pothole (most accurate; a card or coin also works). Sizes come from it.\n"
             "2. Press **START BATCH ANALYSIS**.\n"
             "3. View 3D visualization, metrics, and repair recommendations per pothole.\n"
             "4. Download the PDF report."
