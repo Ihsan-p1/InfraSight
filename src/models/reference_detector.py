@@ -56,14 +56,15 @@ class ReferenceDetector:
                 mask[max(0, y1):min(height, y2), max(0, x1):min(width, x2)] = 1
                 masks.append(mask)
 
-        # The larger reference wins when several are in the photo: an A4 sheet is 14x a
-        # card and a card 8x a coin, so its outline costs less relative error. Within a
-        # kind, the largest wins.
+        # The most confident reference wins, the larger one on a tie. Ranking by kind
+        # first (A4 > card > coin) let a false card at 0.70 beat a real coin at 0.88 and
+        # scale the photo 8x off. A false reference costs that much; a real but smaller
+        # one costs only a little relative error.
         names = [self.model.names[int(c)].lower() for c in result.boxes.cls]
         kinds = ["coin" if "coin" in n else "a4" if "a4" in n or "paper" in n else "card"
                  for n in names]
-        rank = {"a4": 2, "card": 1, "coin": 0}
-        best = max(range(len(masks)), key=lambda i: (rank[kinds[i]], masks[i].sum()))
+        best = max(range(len(masks)),
+                   key=lambda i: (float(result.boxes.conf[i]), masks[i].sum()))
         x1, y1, x2, y2 = (int(v) for v in result.boxes.xyxy[best].tolist())
         confidence = float(result.boxes.conf[best])
         logger.info(f"{kinds[best].title()} found at {(x1, y1, x2, y2)}, "
