@@ -242,7 +242,7 @@ Precondition: at least one analysis has been saved.
 | FR-04 | Convert pixel area to cm² using the reference object's known area | `src/core/calibration.py` |
 | FR-05 | Estimate the ground plane from intact road in a ring around the pothole, the card only when the ring is empty | `src/core/volumetric.py` |
 | FR-06 | Estimate the pothole bottom from the deepest 10% of masked pixels | `src/core/volumetric.py` |
-| FR-07 | Convert the raw depth difference to cm with a calibration constant (8.46) times the camera distance squared; refuse photos taken from beyond 1.5 m | `src/core/volumetric.py`, `src/pipeline.py` |
+| FR-07 | Convert the raw depth difference to cm square to the road with the photo's own scale, from the road plane under an A4 sheet or card and the model's slope over it; otherwise with a calibration constant (8.46) times the camera distance squared, refusing such photos taken from beyond 1.5 m | `src/core/road_plane.py`, `src/core/volumetric.py`, `src/pipeline.py` |
 | FR-08 | Compute volume as area times average depth | `src/core/volumetric.py` |
 | FR-09 | Score severity as 0.40 depth plus 0.30 area plus 0.30 volume, mapped to four levels | `src/core/severity.py` |
 | FR-10 | Recommend one of three FHWA repair methods by severity, depth, and volume | `src/core/repair_advisor.py` |
@@ -292,7 +292,12 @@ system now stops before calibration and says why. See UC-11 and FR-20.
 on PothRGBD (RealSense depth, photos from 0.5 to 1.5 m): median error 1.9 cm with the
 sensor's camera distance. The app's distance comes from the reference and the focal
 length instead, which no dataset on hand can check, and the constant does not transfer
-to photos taken from farther away, which are therefore refused. NFR-01 remains unproven.
+to photos taken from farther away. With an A4 sheet or card the scale now comes from the
+road plane instead; on PothRGBD, with the sensor's plane, that gave 1.6 cm, but the plane
+taken from the reference's corners has no ground truth to check it against, and its two
+thresholds (minimum tilt, slope agreement) were picked, not tuned. The fallback measures
+depth along the camera's axis, the plane method square to the road. NFR-01 remains
+unproven.
 
 **L3. Closed.** `_estimate_pothole_bottom` used to read the highest depth values as the
 deepest pixels while `max_depth_cm` read the lowest, so the two disagreed.

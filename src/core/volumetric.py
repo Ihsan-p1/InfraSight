@@ -53,7 +53,8 @@ class VolumetricCalculator:
         depth_map: np.ndarray,
         reference_type: str,
         exclude_mask: Optional[np.ndarray] = None,
-        camera_distance_m: float = 1.0
+        camera_distance_m: float = 1.0,
+        cm_per_unit: Optional[float] = None
     ) -> VolumetricResult:
         """
         Calculate volumetric measurements using SURFACE vs BOTTOM approach
@@ -91,6 +92,8 @@ class VolumetricCalculator:
             exclude_mask: other potholes in the frame, so a neighbour inside this
                 pothole's bounding box is not mistaken for flat road.
             camera_distance_m: camera to road, from Calibrator.camera_distance_m.
+            cm_per_unit: cm per unit of depth difference, when the caller knows this
+                photo's own scale (src/core/road_plane.py). Overrides the constant.
 
         Returns:
             VolumetricResult with measurements
@@ -129,7 +132,8 @@ class VolumetricCalculator:
         # Step 4: CALIBRATION TO REAL-WORLD
         # The same step in inverse depth is a bigger step in distance the farther the
         # camera is: d(distance) = distance^2 x d(inverse depth).
-        cm_per_unit = self.calibration_constant * camera_distance_m ** 2
+        if cm_per_unit is None:
+            cm_per_unit = self.calibration_constant * camera_distance_m ** 2
         real_depth_cm = depth_diff_normalized * cm_per_unit
 
         # Max depth uses the single deepest pixel, which is the smallest value.

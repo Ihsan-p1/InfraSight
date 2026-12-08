@@ -173,7 +173,10 @@ camera distance, the median depth error was 1.9 cm (32%) on the half it was not 
 on, against 3.8 cm for the old fixed constant. In the app the distance comes from the
 reference object and the photo's focal length, and that step has not been checked against
 truth. The constant holds only for photos taken from up to 1.5 m: real A4 photos from a
-median 2.6 m read a median 29 cm deep, so the app now refuses those. `docs/PRD.md`
+median 2.6 m read a median 29 cm deep. Taking each photo's scale from the road's slope
+instead (step 4 below) matched the best possible fit on PothRGBD (1.6 cm median error)
+and measures 40 of the 49 real A4 test photos at a median 8.1 cm, against 13 before;
+those far photos have no ground truth, so they are rated low confidence. `docs/PRD.md`
 records this as limitation L2.
 
 ## How the volume is calculated
@@ -187,10 +190,13 @@ The heuristic compares the road surface against the floor of the hole:
 2. Estimate the bottom from the deepest 10% of pixels inside the mask.
 3. Take the signed difference. A negative result means the mask or the depth map is wrong
    for that photo, so it reports zero rather than a sign-flipped depth.
-4. Multiply by the calibration constant and by the camera distance squared to get
-   centimetres. The distance comes from the reference's size in pixels and the focal
-   length in the photo's EXIF (26 mm assumed, and low confidence, when there is none).
-   Photos taken from farther than 1.5 m are not measured.
+4. Turn the difference into centimetres with this photo's own scale. The four corners
+   of an A4 sheet or card give the road plane (`cv2.solvePnP`, with the focal length from
+   EXIF, or 26 mm and low confidence when there is none), and the depth model's slope
+   over that road gives its scale. The depth is taken square to the road, not along the
+   camera's axis. With a coin, a hand-marked box, or a camera looking almost straight
+   down, it falls back to the calibration constant times the camera distance squared,
+   and photos taken from farther than 1.5 m are then not measured.
 5. Multiply the area in cm² by the depth in cm.
 
 Depth Anything V2 emits inverse depth, so a smaller value sits farther from the camera and

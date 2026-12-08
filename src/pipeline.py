@@ -11,6 +11,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
+from src.core import road_plane
 from src.core.calibration import Calibrator
 from src.core.repair_advisor import RepairAdvisor, RepairRecommendation
 from src.core.severity import SeverityClassifier, SeverityResult
@@ -216,13 +217,30 @@ class Pipeline:
             all_potholes |= pothole.mask
 
         focal_known = focal_length_35mm is not None and focal_length_35mm > 0
+        focal_used = focal_length_35mm if focal_known else Calibrator.DEFAULT_FOCAL_35MM
         camera_distance_m = Calibrator.camera_distance_m(
-            reference.mask, reference_type, image_rgb.shape[:2],
-            focal_length_35mm if focal_known else Calibrator.DEFAULT_FOCAL_35MM,
+            reference.mask, reference_type, image_rgb.shape[:2], focal_used
         )
         if not focal_known:
             logger.info("No focal length in EXIF; assuming a typical phone lens.")
-        if camera_distance_m > self.max_camera_distance_m:
+
+        # This photo's own depth scale, from the road's slope under a card or A4 sheet.
+        # None for a coin, a camera looking almost straight down, or a slope that does
+        # not fit; the fitted constant is used then. A hand-marked box is upright, not
+        # the sheet's outline in perspective, so its corners would give a wrong plane.
+        plane = None if reference_bbox is not None else road_plane.plane_from_reference(
+            reference.mask, reference_type, image_rgb.shape[:2], focal_used
+        )
+        scale = None
+        if plane is not None:
+            region = road_plane.road_region(
+                image_rgb.shape[:2], [p.bbox for p in potholes] + [reference.bbox],
+                all_potholes | reference.mask,
+            )
+            scale = road_plane.depth_scale(depth_map, region, plane)
+
+        far = camera_distance_m > self.max_camera_distance_m
+        if far and scale is None:
             # The depth constant was fitted on photos from 0.5 to 1.5 m. Real A4 photos
             # from a median 2.6 m read a median 29 cm deep: the model's scale shifts with
             # the scene, so past the fitted range the number would be invented.
@@ -244,11 +262,13 @@ class Pipeline:
                 image_rgb,
                 others=(all_potholes & ~pothole.mask.astype(bool)).astype(np.uint8),
                 camera_distance_m=camera_distance_m,
+                cm_per_unit=self._plane_cm_per_unit(plane, scale, pothole.bbox),
             )
             for pothole in potholes
         ]
-        if not focal_known:
+        if not focal_known or far:
             # Depth goes with distance squared, so a guessed lens 15% off is 32% off.
+            # Past 1.5 m the road-slope scale has no ground truth behind it yet.
             for result in measured:
                 result.volumetric.confidence = "Low"
 
@@ -259,11 +279,29 @@ class Pipeline:
             **base,
         )
 
+    @staticmethod
+    def _plane_cm_per_unit(plane, scale, bbox):
+        """cm of depth, measured square to the road, per unit of raw depth difference.
+
+        A step dD in the model's output is a step Z^2 dD / s along the camera's axis.
+        Seen at a slant, that step is longer than the hole is deep: multiplying by
+        distance-to-plane / Z turns it square to the road. Real A4 photos from 2.5 m and
+        farther read a median 19.8 cm along the axis, 12.3 cm square to the road.
+        """
+        if scale is None:
+            return None
+        x1, y1, x2, y2 = bbox
+        inverse_z = plane.inverse_depth_at((x1 + x2) / 2, (y1 + y2) / 2)
+        if inverse_z <= 0:  # above the plane's horizon: the plane is wrong here
+            return None
+        return 100.0 * plane.distance / inverse_z / scale
+
     def _measure(self, pothole, reference_mask, reference_type, depth_map, image_rgb,
-                 others=None, camera_distance_m=1.0):
+                 others=None, camera_distance_m=1.0, cm_per_unit=None):
         volumetric = self.calculator.calculate_volume(
             pothole.mask, reference_mask, pothole.bbox, depth_map, reference_type,
             exclude_mask=others, camera_distance_m=camera_distance_m,
+            cm_per_unit=cm_per_unit,
         )
 
         surface_type, surface_confidence = self._classify_surface(
