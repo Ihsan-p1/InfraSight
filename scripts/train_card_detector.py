@@ -4,6 +4,11 @@ A small segmentation model, kept apart from the pothole model so that retraining
 never shifts the other. The best weights are copied to models/weights/reference/,
 where config.yaml looks for them.
 
+Also trains the pothole segmenter on scripts/make_pothole_seg_dataset.py's set:
+    python scripts/train_card_detector.py --data data/processed/pothole_seg/data.yaml
+        --base models/weights/pretrained/yolov8m-pothole-seg.pt --batch 8
+        --run pothole/pothole_seg --out models/weights/pothole_seg/pothole_seg.pt
+
 Run from the repo root, on a GPU:
     python scripts/train_card_detector.py
 """
@@ -23,14 +28,17 @@ def main():
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--out", type=Path,
                         default=ROOT / "models/weights/reference/card_seg.pt")
+    parser.add_argument("--run", default="card/card_seg",
+                        help="run folder under runs/; reused, so each run overwrites it")
     args = parser.parse_args()
+    project, name = args.run.split("/")
 
     from ultralytics import YOLO
 
     model = YOLO(args.base)
     result = model.train(
         data=str(args.data), epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
-        patience=10, project=str(ROOT / "runs/card"), name="card_seg", exist_ok=True,
+        patience=10, project=str(ROOT / "runs" / project), name=name, exist_ok=True,
         # The card's aspect ratio is what tells it from a coin or litter; a vertical
         # flip keeps it, mosaic keeps it, but heavy shear would not.
         flipud=0.5, degrees=0, shear=0, workers=4,
