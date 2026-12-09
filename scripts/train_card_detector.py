@@ -6,7 +6,7 @@ where config.yaml looks for them.
 
 Also trains the pothole segmenter on scripts/make_pothole_seg_dataset.py's set:
     python scripts/train_card_detector.py --data data/processed/pothole_seg/data.yaml
-        --base models/weights/pretrained/yolov8m-pothole-seg.pt --batch 8
+        --base models/weights/pretrained/yolov8m-pothole-seg.pt --batch 8 --workers 2
         --run pothole/pothole_seg --out models/weights/pothole_seg/pothole_seg.pt
 
 Run from the repo root, on a GPU:
@@ -26,6 +26,8 @@ def main():
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--batch", type=int, default=16)
+    parser.add_argument("--workers", type=int, default=4,
+                        help="data loader processes; each holds RAM")
     parser.add_argument("--out", type=Path,
                         default=ROOT / "models/weights/reference/card_seg.pt")
     parser.add_argument("--run", default="card/card_seg",
@@ -41,7 +43,7 @@ def main():
         patience=10, project=str(ROOT / "runs" / project), name=name, exist_ok=True,
         # The card's aspect ratio is what tells it from a coin or litter; a vertical
         # flip keeps it, mosaic keeps it, but heavy shear would not.
-        flipud=0.5, degrees=0, shear=0, workers=4,
+        flipud=0.5, degrees=0, shear=0, workers=args.workers,
     )
     best = Path(result.save_dir) / "weights" / "best.pt"
     args.out.parent.mkdir(parents=True, exist_ok=True)
