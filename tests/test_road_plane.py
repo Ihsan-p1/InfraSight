@@ -174,7 +174,8 @@ check("on a tilted road the pipeline scales depth by the road's slope",
 check("a photo within the calibrated distance keeps high confidence",
       deep.scaled and deep.potholes[0].volumetric.confidence == "High")
 
-far_box = (600, 380, 680, 410)
+# Beside the sheet (x 578-697, y 357-449), not on it: a hole on the reference is dropped.
+far_box = (600, 320, 680, 350)
 far = tilted_measure((640, 400), far_box, 0.3)
 check("a tilted photo from beyond 1.5 m is still measured from the road's slope",
       far.scaled, f"got unscaled: {far.unscaled_reason!r}")

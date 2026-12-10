@@ -23,6 +23,8 @@ logger = setup_logger("Pipeline")
 
 POTHOLE_CLASS = 0
 REFERENCE_CLASS = 1
+# A pothole with at least this share of its area on the reference is the reference.
+ON_REFERENCE = 0.5
 DEFAULT_SURFACE = "asphalt"
 
 
@@ -175,6 +177,17 @@ class Pipeline:
             from_segmenter = reference is not None
             if reference is None and self.reference_detector is not None:
                 reference = self.reference_detector.detect(image_rgb)
+        # The detector reads a coin as a pothole in 34% of coin photos and the A4 sheet
+        # in 7% of A4 photos (docs/handoff.md §12.5); measured, it would be a hole.
+        if reference is not None:
+            kept = [p for p in potholes if np.logical_and(p.mask, reference.mask).sum()
+                    < ON_REFERENCE * np.sum(p.mask)]
+            if not kept:
+                return None
+            if len(kept) < len(potholes):
+                potholes = kept
+                others = [d for d in detection["detections"] if d.class_id != POTHOLE_CLASS]
+                annotated = self.segmenter.annotate(image_rgb, potholes + others)
         if reference is not None and not from_segmenter:
             # The segmenter drew only its own detections; show the card that sets the
             # scale so a wrong one can be caught and marked by hand.

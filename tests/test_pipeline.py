@@ -48,6 +48,10 @@ class StubSegmenter:
             "annotated_image": np.zeros_like(image),
         }
 
+    def annotate(self, image, detections):
+        self.annotated_with = list(detections)
+        return np.zeros_like(image)
+
     @staticmethod
     def get_largest_detection(detections, class_id):
         matching = [d for d in detections if d.class_id == class_id]
@@ -378,6 +382,24 @@ check("a photo with no focal length in its EXIF still gets measured",
 check("a photo with no focal length reports low confidence",
       no_exif.potholes[0].volumetric.confidence == "Low",
       f"got {no_exif.potholes[0].volumetric.confidence}")
+
+# ── A pothole lying on the reference ──────────────────────────────────────────
+# The detector reads a coin as a pothole in 34% of coin photos and the A4 sheet in 7%
+# of A4 photos (handoff §12.5). Measuring the reference as a hole is wrong twice over.
+image, depth, detections = scene(n_potholes=1)
+on_card = np.zeros((IMAGE_SIZE, IMAGE_SIZE), dtype=np.uint8)
+on_card[12:25, 12:35] = 1
+seg = StubSegmenter([StubDetection(0, on_card, (12, 12, 35, 25))] + detections)
+kept = Pipeline(seg, StubDepthEstimator(depth), None, CONFIG).analyze(
+    image, focal_length_35mm=focal_for_distance(1.0))
+check("a pothole lying on the reference is dropped before measuring",
+      kept is not None and kept.pothole_count == 1 and len(kept.potholes) == 1,
+      f"got {None if kept is None else kept.pothole_count}")
+check("the annotated photo is redrawn without it",
+      [d.bbox for d in getattr(seg, "annotated_with", [])][:1] == [(100, 20, 125, 60)])
+only_card = StubSegmenter([StubDetection(0, on_card, (12, 12, 35, 25))] + detections[1:])
+check("a photo whose only pothole is the reference has no pothole",
+      Pipeline(only_card, StubDepthEstimator(depth), None, CONFIG).analyze(image) is None)
 
 # ── Caller metadata ───────────────────────────────────────────────────────────
 check("metadata the caller fills in later starts empty",

@@ -14,6 +14,11 @@ models:
     hub_file: "yolov8m_seg_pothole.pt"
     conf_threshold: 0.25  # Restored: finetuned model has high confidence
     iou_threshold: 0.45
+    # Real pothole outlines (docs/handoff.md §12.5): this seg weight's outlines, plus the
+    # detector's boxes it does not cover, kept from leftover_min_conf up and outlined
+    # inside a crop. Without the file on disk potholes stay boxes.
+    outline_weights_path: "models/weights/pothole_seg/pothole_seg.pt"
+    leftover_min_conf: 0.5
     classes:
       0: "pothole"
       1: "reference_object"  # card or coin

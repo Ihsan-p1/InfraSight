@@ -108,6 +108,20 @@ def resolve_from_config(section: dict, path_keys: tuple = ("weights_path",)) -> 
     )
 
 
+def outline_options(yolo_section: dict) -> dict:
+    """PotholeSegmenter's outline arguments from `models.yolo`, or none when the outline
+    weight is not on disk; potholes then stay boxes, as before 2026-12-10."""
+    path = yolo_section.get("outline_weights_path")
+    if not path:
+        return {}
+    full = ROOT_DIR / path
+    if not full.exists():
+        logger.warning(f"Outline weight {path} not found; potholes are measured as boxes.")
+        return {}
+    return {"outline_weights_path": str(full),
+            "leftover_min_conf": yolo_section.get("leftover_min_conf", 0.5)}
+
+
 if __name__ == "__main__":
     # Warm the cache so the first request does not pay for the download.
     import sys

@@ -34,7 +34,7 @@ from src.core.report_generator      import ReportGenerator
 from src.visualization.mesh_engine  import Mesh3DVisualizer
 from src.utils.gps_utils            import extract_gps, focal_length_35mm
 from src.utils.logger               import setup_logger
-from src.utils.weights              import resolve_from_config as resolve_weights
+from src.utils.weights              import outline_options, resolve_from_config as resolve_weights
 
 logger = setup_logger("WebApp")
 
@@ -172,9 +172,8 @@ def get_pipeline(conf_threshold: float = 0.25, iou_threshold: float = 0.45):
         )
 
         logger.info(f"Loading YOLO from {Path(weights).name}...")
-        segmenter = PotholeSegmenter(
-            weights, conf_threshold=conf_threshold, iou_threshold=iou_threshold
-        )
+        segmenter = PotholeSegmenter(weights, **outline_options(yolo_cfg),
+                                     conf_threshold=conf_threshold, iou_threshold=iou_threshold)
 
         depth_cfg = config["models"]["depth"]
         device = depth_cfg.get("device", "auto")
