@@ -1,4 +1,4 @@
-"""Build a training set for the reference-card detector by pasting cards onto road photos.
+"""Build the reference detector's training set by pasting cards onto road photos.
 
 No photo on disk shows a real card on a road, and none of the pothole weights learned
 one. This takes card crops from a synthetic credit-card dataset and lays them on road
@@ -9,12 +9,18 @@ Labels are YOLO segmentation polygons, the card's four corners. A box would not 
 pipeline reads the card's pixel area from its mask, and the box of a rotated card is up
 to twice the card.
 
+The roads are PothRGBD (MIT, close-ups) and the real A4 photos that scripts/add_a4_photos.py
+has already put in the set (CC BY 4.0; whole streets, with cars and houses in view). The sheet
+in those keeps its own label. Both split by spot, so no held-out road is used.
+
 Run from the repo root after downloading images/train/ and yolo8Config.yaml of
-lambdaWalker/creditCardDetectionDS to data/raw/cards_synth:
+lambdaWalker/creditCardDetectionDS (Apache-2.0) to data/raw/cards_synth:
+    python scripts/add_a4_photos.py
     python scripts/make_card_dataset.py
 """
 import argparse
 import json
+import sys
 import zlib
 from pathlib import Path
 
@@ -22,16 +28,21 @@ import cv2
 import numpy as np
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from make_pothole_seg_dataset import rgbd_splits  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 CARD_ASPECT = 85.6 / 54.0  # ISO/IEC 7810 ID-1: bank cards and KTP alike
 CORNER_RADIUS = 3.18 / 85.6  # ID-1 corner radius as a share of the width
 CARD_W, CARD_H = 428, 270
+TRAIN_SIZE = 640  # what the detector trains at; larger files only made each epoch three times as long
 
-BACKGROUNDS = [
-    "data/raw/pothrgbd/images/*.jpg",
-    "data/processed/multiple_pothole/images/train/*.jpg",
-    "data/raw/RDD2022/India/train/images/*.jpg",
-]
+
+def backgrounds(rgbd: Path, out: Path, split: str) -> list:
+    """Road photos of one split, one list per source."""
+    photos = {p.stem: p for p in (rgbd / "images").glob("*.jpg")}
+    return [[photos[s] for s, where in rgbd_splits(list(photos)).items() if where == split],
+            sorted((out / "images" / split).glob("a4_*.jpg"))]
 
 
 def card_crops(card_root: Path, val: bool):
@@ -39,7 +50,7 @@ def card_crops(card_root: Path, val: bool):
 
     Only its train split is used: it has 3000 images with every label in one
     train.jsonl, where fetching the val split costs a request per file. Cards are
-    divided between our train and val by file name, like the road photos.
+    divided between our train and val by file name.
     """
     names = yaml.safe_load((card_root / "yolo8Config.yaml").read_text())["names"]
     bodies = {i for i, n in names.items() if "front" in n.lower() or "back" in n.lower()}
@@ -129,9 +140,14 @@ def place(bg_shape, rng):
     return (corners + offset).astype(np.float32)
 
 
-def compose(bg, card, alpha, rng):
+def compose(bg, card, alpha, rng, taken):
+    """Paste the card; None for its corners when it falls off or lies on the sheet (`taken`)."""
     quad = place(bg.shape, rng)
     if quad is None:
+        return bg, None
+    spot = np.zeros(bg.shape[:2], np.uint8)
+    cv2.fillPoly(spot, [np.round(quad).astype(np.int32)], 1)
+    if np.logical_and(spot, taken).any():
         return bg, None
     src = np.float32([[0, 0], [CARD_W, 0], [CARD_W, CARD_H], [0, CARD_H]])
     m = cv2.getPerspectiveTransform(src, quad)
@@ -157,14 +173,19 @@ def finish(image, rng):
     return image
 
 
+def shrink(image):
+    scale = TRAIN_SIZE / max(image.shape[:2])
+    return cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR) if scale < 1 else image
+
+
 def is_val(path: Path) -> bool:
-    # Fixed by file name, so a road photo never lands in both splits across reruns.
+    # Fixed by file name, so a card never lands in both splits across reruns.
     return zlib.crc32(path.name.encode()) % 10 == 0
 
 
 def build(split, n, cards, groups, out, rng, negatives=0.15):
-    """`groups` holds one list of road photos per source, drawn evenly, so the 7000
-    dashcam frames do not drown the close-up phone shots the app is used on."""
+    """`groups` holds one list of road photos per source, drawn evenly, so the PothRGBD
+    close-ups do not drown the fewer phone shots the app is used on."""
     (out / "images" / split).mkdir(parents=True, exist_ok=True)
     (out / "labels" / split).mkdir(parents=True, exist_ok=True)
     alpha = rounded_alpha()
@@ -175,15 +196,20 @@ def build(split, n, cards, groups, out, rng, negatives=0.15):
         bg = cv2.imread(str(bg_path))
         if bg is None:
             continue
-        label = ""
+        own = bg_path.parents[2] / "labels" / split / f"{bg_path.stem}.txt"  # the sheet's, on A4 photos
+        label = own.read_text() if bg_path.stem.startswith("a4_") else ""
         if rng.random() >= negatives:  # the rest stay empty: roads with no card
-            bg, quad = compose(bg, cards[int(rng.integers(len(cards)))], alpha, rng)
+            taken = np.zeros(bg.shape[:2], np.uint8)
+            for line in label.splitlines():
+                points = np.array(line.split()[1:], float).reshape(-1, 2) * bg.shape[1::-1]
+                cv2.fillPoly(taken, [points.astype(np.int32)], 1)
+            bg, quad = compose(bg, cards[int(rng.integers(len(cards)))], alpha, rng, taken)
             if quad is None:
                 continue
             h, w = bg.shape[:2]
-            label = "0 " + " ".join(f"{x / w:.6f} {y / h:.6f}" for x, y in quad) + "\n"
+            label += "0 " + " ".join(f"{x / w:.6f} {y / h:.6f}" for x, y in quad) + "\n"
         name = f"{split}_{made:05d}"
-        cv2.imwrite(str(out / "images" / split / f"{name}.jpg"), finish(bg, rng))
+        cv2.imwrite(str(out / "images" / split / f"{name}.jpg"), shrink(finish(bg, rng)))
         (out / "labels" / split / f"{name}.txt").write_text(label)
         made += 1
 
@@ -191,7 +217,8 @@ def build(split, n, cards, groups, out, rng, negatives=0.15):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cards", type=Path, default=ROOT / "data/raw/cards_synth")
-    parser.add_argument("--out", type=Path, default=ROOT / "data/processed/card_seg")
+    parser.add_argument("--out", type=Path, default=ROOT / "data/processed/reference_seg")
+    parser.add_argument("--rgbd", type=Path, default=ROOT / "data/raw/pothrgbd")
     parser.add_argument("--train", type=int, default=3000)
     parser.add_argument("--val", type=int, default=500)
     parser.add_argument("--seed", type=int, default=0)
@@ -200,16 +227,13 @@ def main():
     rng = np.random.default_rng(args.seed)
     for split, n in (("train", args.train), ("val", args.val)):
         cards = card_crops(args.cards, val=(split == "val"))
-        groups = [[p for p in sorted(ROOT.glob(pattern)) if is_val(p) == (split == "val")]
-                  for pattern in BACKGROUNDS]
+        groups = backgrounds(args.rgbd, args.out, split)
+        if not all(groups):
+            sys.exit("No road photos; run scripts/add_a4_photos.py first")
         print(f"{split}: {len(cards)} card crops, road photos per source "
               f"{[len(g) for g in groups]}")
         build(split, n, cards, groups, args.out, rng)
 
-    (args.out / "data.yaml").write_text(yaml.safe_dump({
-        "path": str(args.out), "train": "images/train", "val": "images/val",
-        "names": {0: "card"},
-    }))
     print(f"Wrote {args.out}")
 
 

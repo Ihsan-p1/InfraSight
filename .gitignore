@@ -33,14 +33,13 @@ models/weights/*
 *.log
 logs/
 runs/
+/Ultralytics/
 tensorboard/
 reports/*.pdf
 data/infrasight.db
 
 # Temporary/Cache Files
 tmp_*
-.streamlit/*.toml
-!.streamlit/config.toml
 
 # IDE & OS
 .vscode/
@@ -53,7 +52,6 @@ Thumbs.db
 # Environment & Secrets
 .env
 .env.local
-.streamlit/secrets.toml
 
 # Scratch test output, not the test suite. The pattern is anchored to the repo root so
 # it catches throwaway probes left lying around without swallowing tests/.

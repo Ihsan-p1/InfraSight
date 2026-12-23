@@ -1,0 +1,294 @@
+:root {
+  --ink: #1b1c1e; --ink-2: #55585e; --line: #dcdde0; --line-2: #c3c5ca; --bg: #f6f6f4; --card: #fff;
+  --accent: #1f5fbf; --focus: #1f5fbf;
+  --low: #2f6b3a; --low-bg: #e6f1e7; --mid: #7a4d00; --mid-bg: #fbefd6; --high: #a32121; --high-bg: #fbe4e2;
+  --hole: #f2c230; --ref: #3aa9e0;
+  --top: 56px; --panel: 440px;
+  /* One size per role: controls 44 px high; corners 8 (controls, notes, cards), 12 (big boxes), 6 (tags);
+     weights 400 text, 600 labels and buttons, 700 headings and figures; spacing only 4, 8, 12, 16, 24, 32. */
+  --h-ctl: 44px; --r-ctl: 8px; --r-box: 12px; --r-tag: 6px;
+  font: 15px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: #fff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; }
+/* On .ws-root, not body or .gradio-container: Gradio prefixes every rule inside @media, so a
+   print rule for body or .gradio-container never matched — the printed page stayed 1100 px wide
+   and carried grey background blocks around the photo and below the last lines. */
+.ws-root { min-width: 1100px; min-height: 100vh; background: var(--bg); }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { font-weight: 700; }
+h1 { font-size: 22px; line-height: 1.25; }
+.sr { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--ink-2); }
+.small { font-size: 13px; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The file input is off screen; its button shows the focus. */
+.drop:has(#photo:focus-visible) label.btn { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.top { height: var(--top); display: flex; align-items: center; gap: 32px; padding: 0 24px; background: var(--card); border-bottom: 1px solid var(--line); }
+.mark { font-weight: 700; font-size: 17px; color: var(--ink); text-decoration: none; }
+.tabs { display: flex; gap: 24px; height: 100%; }
+.tabs a { display: flex; align-items: center; color: var(--ink-2); text-decoration: none; border-bottom: 2px solid transparent; }
+.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+.top .btn { margin-left: auto; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--h-ctl); padding: 0 16px; border: 1px solid var(--line-2);
+  border-radius: var(--r-ctl); background: var(--card); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; text-decoration: none; }
+.btn:hover { background: #eeeeec; }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
+.btn.primary:hover { background: #3a3b3e; }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.ghost:hover { background: #ececea; }
+.btn.icon { width: var(--h-ctl); padding: 0; }
+
+.work { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel); height: calc(100vh - var(--top)); outline: none; }
+.stage { min-width: 0; min-height: 0; display: flex; padding: 24px; }
+.drop { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 0 24px; text-align: center;
+  border: 2px dashed var(--line-2); border-radius: var(--r-box); background: var(--card); color: var(--ink-2); }
+.drop.over { border-color: var(--accent); background: #eef4fd; }
+.drop-title { font-size: 17px; font-weight: 700; color: var(--ink); }
+.drop-err { color: var(--high); min-height: 1.5em; }
+.photo { position: relative; isolation: isolate; flex: 1; min-height: 0; margin: 0; display: flex; flex-direction: column; gap: 12px; }
+/* --ar is the photo's width over height: the picture and the bar under it share one width. */
+#pic { flex: 1; min-height: 0; width: auto; max-width: 100%; aspect-ratio: var(--ar); align-self: center; background: transparent; border-radius: var(--r-box); }
+.photo-bar { display: flex; align-items: center; gap: 16px; min-height: var(--h-ctl); margin: 0 auto; font-size: 13px; color: var(--ink-2);
+  width: min(100%, max(560px, calc((100vh - var(--top) - 104px) * var(--ar)))); }
+.legend { display: flex; gap: 16px; }
+/* Swatches look like the lines: dark casing, dashes where the line is dashed. */
+.legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 8px; box-shadow: 0 0 0 1px #111; }
+.legend i.dash { background-image: repeating-linear-gradient(90deg, transparent 0 5px, #111 5px 8px); }
+/* The Foto / 3D switch sits on the photo's top right corner and stays there in both views. */
+.scene { position: absolute; z-index: 1; top: 12px; width: 144px; right: max(12px, calc((100% - (100vh - var(--top) - 104px) * var(--ar)) / 2 + 12px)); }
+.seg.pick { background: var(--card); }
+.solid, .solid-bar { display: none; }
+.is3d > .solid { display: block; position: relative; flex: 1; min-height: 0; }
+.is3d > .solid-bar { display: flex; align-items: center; gap: 16px; min-height: var(--h-ctl); }
+.is3d > #pic, .is3d > .photo-bar { display: none; }
+.is3d > .scene { right: 12px; }
+.solid canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: var(--r-box); cursor: grab; touch-action: none; }
+.solid canvas:active { cursor: grabbing; }
+.solid-words { position: absolute; left: 16px; top: 16px; max-width: 560px; font-size: 13px; color: var(--ink-2); pointer-events: none; }
+.solid-name { font-size: 17px; font-weight: 700; color: var(--ink); margin-bottom: 4px; }
+.solid-bar .pick { flex-shrink: 0; }
+.solid-bar .pick button { flex: 1 0 auto; padding: 0 16px; white-space: nowrap; }
+.solid-bar .btn { margin-left: auto; }
+.ramp { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.ramp i { width: 120px; height: 12px; border-radius: 2px; border: 1px solid var(--line-2); background: linear-gradient(90deg, #deebf7, #4291c7, #08306b); }
+.photo-tools { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; }
+
+.hole-line { fill: rgba(242, 194, 48, .10); stroke: var(--hole); stroke-width: 3; vector-effect: non-scaling-stroke; paint-order: stroke; }
+.hole-case { fill: none; stroke: #111; stroke-width: 6; vector-effect: non-scaling-stroke; }
+.hole.on .hole-line { stroke-width: 5; fill: rgba(242, 194, 48, .28); }
+.hole.out .hole-line { stroke-dasharray: 6 5; fill: none; }
+.found .disc circle { stroke: #c9c9c9; }
+.found .hole-case { stroke-width: 5; }
+.found-line { fill: none; stroke: #c9c9c9; stroke-width: 2.5; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; }
+.ref-line { fill: none; stroke: var(--ref); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.disc circle { fill: #111; stroke: var(--hole); vector-effect: non-scaling-stroke; stroke-width: 2; }
+.disc text { fill: #fff; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+.hide-lines .lines { display: none; }
+
+.panel { min-height: 0; overflow-y: auto; background: var(--card); border-left: 1px solid var(--line); padding: 24px; display: flex; flex-direction: column; }
+.panel > div { display: flex; flex-direction: column; gap: 12px; flex: 1; }
+/* One divider everywhere: a 1 px line with 12 px on both sides starts each new part. */
+.part { border-top: 1px solid var(--line); padding-top: 12px; }
+#start .h-small { border-top: 1px solid var(--line); padding-top: 12px; }
+.lead { color: var(--ink-2); }
+.h-small { font-size: 15px; font-weight: 600; }
+.samples { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.samples li { display: flex; }
+.samples button { display: flex; flex-direction: column; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--card); cursor: pointer; text-align: left; font: inherit; overflow: hidden; }
+.samples button:hover { border-color: var(--ink-2); }
+.samples img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.samples span { display: block; flex: 1; padding: 8px; font-size: 13px; font-weight: 600; }
+
+.eyebrow { font-size: 13px; color: var(--ink-2); }
+.big { font-size: 40px; line-height: 1.1; font-weight: 700; letter-spacing: -.01em; }
+.big-cap { font-size: 15px; margin-top: 4px; text-wrap: balance; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.sev { display: inline-flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--r-tag); font-size: 13px; font-weight: 600; }
+.sev::before { content: ""; width: 8px; height: 8px; }
+.sev.Rendah { background: var(--low-bg); color: var(--low); }
+.sev.Rendah::before { background: var(--low); border-radius: 50%; }
+.sev.Sedang { background: var(--mid-bg); color: var(--mid); }
+.sev.Sedang::before { background: var(--mid); }
+.sev.Tinggi { background: var(--high-bg); color: var(--high); }
+.sev.Tinggi::before { background: var(--high); transform: rotate(45deg); }
+.sev.none { background: #efefed; color: var(--ink-2); }
+.sev.none::before { display: none; }
+
+.surface { border: 0; margin: 0; padding: 0; }
+.surface legend { font-size: 15px; font-weight: 600; margin-bottom: 8px; padding: 0; }
+.seg { display: flex; border: 1px solid var(--line-2); border-radius: var(--r-ctl); overflow: hidden; }
+.seg label { flex: 1; position: relative; }
+.seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.seg span { display: flex; align-items: center; justify-content: center; min-height: calc(var(--h-ctl) - 2px); font-weight: 600; color: var(--ink-2); }
+.seg label + label span { border-left: 1px solid var(--line-2); }
+.seg input:checked + span { background: var(--ink); color: #fff; }
+.seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: -4px; }
+.hint { font-size: 13px; color: var(--ink-2); margin-top: 8px; }
+.hint.warn { color: var(--mid); font-weight: 600; }
+
+.holes { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.holes th { font-size: 13px; font-weight: 600; color: var(--ink-2); text-align: left; padding: 4px; border-bottom: 1px solid var(--line); }
+/* 4 px sides: four-digit areas beside six-digit costs ran past the panel's edge at 8. */
+.holes td { padding: 4px; border-bottom: 1px solid var(--line); }
+.holes .num { text-align: right; white-space: nowrap; }
+.holes .sev { white-space: nowrap; }
+.holes th:first-child, .holes td:first-child { width: 24px; padding-left: 0; }
+.holes th:nth-child(2), .holes td:nth-child(2) { width: 32px; }
+.holes th:last-child, .holes td:last-child { padding-right: 0; }
+.holes th:nth-child(5), .holes td:nth-child(5) { padding-left: 8px; }
+/* The total stays in view above the buttons, so a long table does not look finished halfway. */
+.holes tfoot { position: sticky; bottom: 52px; background: var(--card); box-shadow: 0 -1px 0 var(--line); }
+.holes tfoot td:last-child { padding-right: 0; }
+.holes tbody tr:hover, .holes tbody tr.on { background: #fbf6e4; }
+.holes tr.far td { color: var(--ink-2); }
+.holes tr.out td:not(:first-child) { color: var(--ink-2); text-decoration: line-through; }
+.holes tfoot td { font-weight: 700; border-bottom: 0; }
+.holes input[type="checkbox"] { width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.holes .deep { width: 56px; height: 32px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: var(--r-tag); background: var(--card); font: inherit; color: inherit; text-align: right; }
+.holes .deep[aria-invalid] { border-color: var(--high); }
+.n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #111; color: #fff; font-size: 13px; font-weight: 700; }
+
+.note { font-size: 13px; color: var(--ink-2); padding: 12px 16px; background: #f3f3f1; border-radius: var(--r-ctl); }
+.note.warn { background: var(--mid-bg); color: var(--mid); }
+.note.stop { background: var(--high-bg); color: var(--high); }
+.note b { color: inherit; }
+/* Stays in view when many holes make the panel scroll. */
+.actions { margin: auto -1px -24px; padding: 8px 1px 24px; position: sticky; bottom: -24px; background: var(--card); border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+.scrim { position: fixed; inset: var(--top) 0 0 0; background: rgba(20, 20, 22, .35); }
+.drawer { position: fixed; top: var(--top); right: 0; bottom: 0; width: 640px; max-width: 90vw; background: var(--card); border-left: 1px solid var(--line);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, .12); display: flex; flex-direction: column; }
+.drawer-top { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 12px 24px; border-bottom: 1px solid var(--line); }
+.drawer-top h2 { font-size: 17px; }
+.drawer-body { overflow-y: auto; padding: 16px 24px 8px; display: flex; flex-direction: column; gap: 12px; }
+/* A full drawer scrolls; its parts never shrink (the hole switcher once collapsed to a line). */
+.drawer-body > * { flex-shrink: 0; }
+.facts { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.facts th, .facts td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.facts thead th { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.facts tbody th { font-weight: 400; color: var(--ink-2); white-space: nowrap; }
+.sub { display: block; font-size: 13px; color: var(--ink-2); }
+/* Details: section names in ink above their small grey labels, figures as tiles, no row lines. */
+.drawer h3 { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+.hole-tabs { flex-wrap: wrap; }
+.hole-tabs button, .pick button { flex: 1; min-width: 44px; min-height: calc(var(--h-ctl) - 2px); border: 0; background: none; font: inherit; font-weight: 600; color: var(--ink-2); cursor: pointer; }
+.hole-tabs button + button, .pick button + button { border-left: 1px solid var(--line-2); }
+.hole-tabs button[aria-pressed="true"], .pick button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.hole-tabs button:focus-visible, .pick button:focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; }
+/* The frame holds one hole's figures, joined to its tab; lines part them inside. */
+.hole-box { border: 1px solid var(--line-2); border-radius: var(--r-ctl); overflow: hidden; }
+.hole-box .hole-tabs { border: 0; border-bottom: 1px solid var(--line-2); border-radius: 0; }
+.hole-detail { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; }
+.hole-detail > div + div { border-top: 1px solid var(--line); padding-top: 12px; }
+.price-sum { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; }
+.verdict-wrap { display: flex; flex-direction: column; gap: 8px; }
+.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.verdict-method { font-weight: 600; }
+.verdict-cost { margin-left: auto; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.basis { font-size: 13px; color: var(--ink-2); }
+.stats { margin: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.stats > div + div { border-left: 1px solid var(--line); padding-left: 12px; }
+.stats.three > div:nth-child(3n + 1) { border-left: 0; padding-left: 0; }
+.stats .wide { grid-column: span 2; }
+.stats.three { grid-template-columns: repeat(3, 1fr); }
+.price { display: flex; flex-direction: column; gap: 12px; }
+.price ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.two-col > * + * { border-left: 1px solid var(--line); padding-left: 16px; }
+.drawer-body > .drawer-part, .price > .drawer-part, .price > .two-col { border-top: 1px solid var(--line); padding-top: 12px; }
+/* The frame's own edge already parts it from what follows. */
+.hole-box + .drawer-part { border-top: 0 !important; padding-top: 4px !important; }
+.stats dt { font-size: 13px; color: var(--ink-2); }
+.stats dd { margin: 4px 0 0; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.drawer-part { display: flex; flex-direction: column; gap: 4px; }
+.drawer-part h3 { margin-bottom: 4px; }
+.rate { display: flex; align-items: center; gap: 12px; }
+.rate label { white-space: nowrap; }
+.rate input { width: 160px; min-height: var(--h-ctl); padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-ctl); font: inherit; color: inherit; font-variant-numeric: tabular-nums; }
+.rate-err { color: var(--high); font-size: 13px; }
+.rate-err:empty { display: none; }
+
+.menu { position: fixed; width: 320px; padding: 16px; background: var(--card); border: 1px solid var(--line-2); border-radius: var(--r-box);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .16); display: flex; flex-direction: column; gap: 8px; }
+.menu[hidden] { display: none; }
+.menu label { font-size: 13px; font-weight: 600; }
+.ws-root .menu input::placeholder { color: var(--ink-2); font-style: italic; opacity: 1; }
+.menu input { min-height: var(--h-ctl); padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-ctl); font: inherit; color: inherit; }
+.price-note { font-size: 13px; color: var(--ink-2); margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+/* One link style: every text link and link-like button underlined, same offset. */
+.linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
+.ws-root a:not(.btn), .linkish { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.ws-root .tabs a { color: var(--ink-2); text-decoration: none; }
+.ws-root .tabs a[aria-current="page"] { color: var(--ink); }
+.menu-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.method { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; outline: none; }
+.method[hidden] { display: none; }
+.method section { display: flex; flex-direction: column; gap: 12px; }
+.method h2 { font-size: 17px; }
+.method ol, .method ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.method section > * + h2 { margin-top: 4px; border-top: 1px solid var(--line-2); padding-top: 16px; }
+.method section + section { border-left: 1px solid var(--line-2); padding-left: 24px; }
+.lead, .note, .method li, .basis, .price p, .price li, .small { text-wrap: pretty; }
+.nw { white-space: nowrap; }
+.figures-note { margin-top: 8px; }
+
+[hidden] { display: none !important; }
+
+@media print {
+  .ws-root { min-width: 0; min-height: 0; background: #fff; }
+  .top, .photo-tools, .actions, .seg, .surface, .scrim, .menu, #start, .drop, .holes input, .price-note button, .note a, .screen-only { display: none !important; }
+  .sev, .sev::before, .n, .note, .legend i { print-color-adjust: exact; }
+  .photo-bar { width: auto; margin: 0; min-height: 0; padding-top: 8px; }
+  .solid, .solid-bar { display: none !important; }
+  .is3d > #pic { display: block; }
+  .is3d > .photo-bar { display: flex; }
+  .disc { transform: scale(1.5); transform-box: fill-box; transform-origin: center; }
+  /* A table foot repeats on every page, which put the full total under half the holes. */
+  .holes tfoot { display: table-row-group; position: static; box-shadow: none; }
+  .print-only > h3 { font-size: 17px; margin: 0 0 8px; }
+  .hole-detail > h3 { font-size: 17px; margin: 0; }
+  .hole-box { border: 0; border-radius: 0; overflow: visible; }
+  .hole-detail, .price-sum { padding: 12px 0; }
+  .hole-detail + .hole-detail { border-top: 2px solid var(--ink); }
+  .drawer-body > .hole-box + .drawer-part { border-top: 2px solid var(--ink) !important; padding-top: 12px !important; }
+  #print-head { font-weight: 700; margin-bottom: 12px; }
+  .work { display: block; height: auto; }
+  .stage { padding: 0; }
+  .photo { display: block; }
+  #pic { display: block; height: 300px; }
+  .panel { border: 0; padding: 12px 0; overflow: visible; }
+  .drawer { display: flex !important; position: static; width: auto; max-width: none; box-shadow: none; border: 0; }
+  .drawer-top { padding: 12px 0 0; margin-top: 12px; border-top: 1px solid var(--line); border-bottom: 0; }
+  .drawer-top button { display: none; }
+  .drawer-part, .hole-detail, .two-col, .holes tr, .note { break-inside: avoid; }
+  .drawer h3, .print-only > h3 { break-after: avoid; }
+  .rate input { min-height: 0; padding: 0; border: 0; }
+  .linkish { color: inherit !important; text-decoration: none !important; }
+  .drawer-body { overflow: visible; padding: 0; }
+  .print-only { display: block !important; }
+  .hole-detail[hidden] { display: flex !important; }
+  .hole-tabs { display: none !important; }
+  .drawer[data-drawer="price"] { display: none !important; }
+}
+.print-only { display: none; }
+
+/* Gradio shell: no footer, no padding, light only; the workspace is the whole page. */
+footer { display: none !important; }
+.gradio-container, .gradio-container .main, .gradio-container .wrap, .gradio-container .contain { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+/* overflow: Gradio hides it, and the printed report lost its last lines to that: page breaks make it
+   taller than the box. It cannot sit in @media print (see .ws-root above). */
+.gradio-container { background: #fff !important; overflow: visible !important; }
+.gradio-container .html-container { padding: 0 !important; }
+/* Gradio styles every checkbox globally (appearance none, white tick on clear ground), which hides
+   the checked state here; give the workspace the browser's own boxes back. */
+.ws-root input[type="checkbox"] { appearance: auto !important; background: revert !important; border: revert !important;
+  box-shadow: none !important; accent-color: var(--ink); width: 18px; height: 18px; margin: 0; vertical-align: middle !important; }
+.ws-root { font: 15px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
+.ws-root .method { height: calc(100vh - var(--top)); overflow-y: auto; max-width: none; padding-left: max(24px, calc(50vw - 590px)); padding-right: max(24px, calc(50vw - 590px)); }

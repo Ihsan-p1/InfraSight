@@ -1,13 +1,9 @@
-"""Train the reference-card segmenter on the set made by scripts/make_card_dataset.py.
+"""Train one of the app's two segmenters; docs/TRAINING.md has the full command for each.
 
-A small segmentation model, kept apart from the pothole model so that retraining one
-never shifts the other. The best weights are copied to models/weights/reference/,
-where config.yaml looks for them.
-
-Also trains the pothole segmenter on scripts/make_pothole_seg_dataset.py's set:
-    python scripts/train_card_detector.py --data data/processed/pothole_seg/data.yaml
-        --base models/weights/pretrained/yolov8m-pothole-seg.pt --batch 8 --workers 2
-        --run pothole/pothole_seg --out models/weights/pothole_seg/pothole_seg.pt
+By default the reference detector, on the set made by scripts/add_a4_photos.py and
+make_card_dataset.py. With --data and --base also the pothole outlines, on the set made by
+scripts/make_pothole_seg_dataset.py. They are kept apart so that retraining one never shifts
+the other. The best weights are copied to --out.
 
 Run from the repo root, on a GPU:
     python scripts/train_card_detector.py
@@ -21,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--data", type=Path, default=ROOT / "data/processed/card_seg/data.yaml")
+    parser.add_argument("--data", type=Path, default=ROOT / "data/processed/reference_seg/data.yaml")
     parser.add_argument("--base", default="yolov8n-seg.pt")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--imgsz", type=int, default=640)
@@ -29,7 +25,7 @@ def main():
     parser.add_argument("--workers", type=int, default=4,
                         help="data loader processes; each holds RAM")
     parser.add_argument("--out", type=Path,
-                        default=ROOT / "models/weights/reference/card_seg.pt")
+                        default=ROOT / "models/weights/reference/reference_seg.pt")
     parser.add_argument("--run", default="card/card_seg",
                         help="run folder under runs/; reused, so each run overwrites it")
     args = parser.parse_args()
@@ -41,7 +37,7 @@ def main():
     result = model.train(
         data=str(args.data), epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
         patience=10, project=str(ROOT / "runs" / project), name=name, exist_ok=True,
-        # The card's aspect ratio is what tells it from a coin or litter; a vertical
+        # A reference's sides are what tell it from litter; a vertical
         # flip keeps it, mosaic keeps it, but heavy shear would not.
         flipud=0.5, degrees=0, shear=0, workers=args.workers,
     )

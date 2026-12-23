@@ -2,7 +2,7 @@
 Probe which direction of the Depth Anything V2 output means "deeper into the hole".
 
 A pothole bottom is farther from the camera than the road around it. Whichever way the
-depth values move inside the mask is the direction volumetric.py must treat as deep.
+depth values move inside the mask is the direction gradio_app/solid.py must draw as deep.
 
 Run:
     python scripts/probe_depth_convention.py [image_glob] [--limit N]
@@ -22,7 +22,7 @@ from src.models.yolo_segmentation import PotholeSegmenter
 from src.models.depth_estimation import DepthEstimator
 from src.utils.weights import resolve_from_config as resolve_weights
 
-DEFAULT_GLOB = "data/raw/indonesian_pothole/**/images/*.jpg"
+DEFAULT_GLOB = "data/processed/pothole_outline/images/test/rgbd_*.jpg"
 
 
 def ring_mask(pothole_mask: np.ndarray, thickness: int = 25) -> np.ndarray:
@@ -41,10 +41,7 @@ def main():
     with open(ROOT_DIR / "config" / "config.yaml", encoding="utf-8") as f:
         config = yaml.safe_load(f)
 
-    weights = resolve_weights(
-        config["models"]["yolo"],
-        ("weights_path", "weights_fallback", "weights_legacy"),
-    )
+    weights = resolve_weights(config["models"]["yolo"])
     segmenter = PotholeSegmenter(weights, conf_threshold=0.25)
     depth_est = DepthEstimator(config["models"]["depth"]["model_name"])
 
@@ -119,10 +116,10 @@ def main():
 
     if votes_lower_is_deeper > votes_higher_is_deeper:
         print("\nVerdict: LOWER depth values are deeper (inverse depth).")
-        print("volumetric.py must take the LOWEST percentile inside the pothole mask.")
+        print("solid.py must draw LOWER values as deeper, as it does.")
     elif votes_higher_is_deeper > votes_lower_is_deeper:
         print("\nVerdict: HIGHER depth values are deeper (metric-style depth).")
-        print("volumetric.py must take the HIGHEST percentile inside the pothole mask.")
+        print("solid.py must draw HIGHER values as deeper; it does the opposite.")
     else:
         print("\nVerdict: split. The masks are probably too tight to separate hole from road.")
     return 0

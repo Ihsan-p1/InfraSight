@@ -1,10 +1,8 @@
 """Verification test for the road plane taken from the reference object.
 
-Depth Anything's raw output is s / Z + t with s unknown per photo. On a flat road 1/Z
-is affine in the pixel coordinates, with a slope set by the camera's tilt, height and
-focal length. The reference's four corners give that slope through solvePnP, and the
-model's slope over the same road then gives s. These checks build a synthetic camera
-whose answer is known and see that each step recovers it.
+The reference's four corners give the road's tilt and distance through solvePnP, areas are laid on
+that road, and the depth model's slope over it is the second opinion. These checks build a
+synthetic camera whose answer is known and see that each step recovers it.
 
 Run: python tests/test_road_plane.py
 """
@@ -71,7 +69,7 @@ check("an A4 sheet seen in perspective gives four corners", corners is not None
 
 coin = np.zeros((H, W), np.uint8)
 cv2.ellipse(coin, (640, 700), (30, 18), 0, 0, 360, 1, -1)
-check("a coin has no corners", road_plane.reference_corners(coin) is None)
+check("a round mark has no corners", road_plane.reference_corners(coin) is None)
 
 # ── Plane from the reference ──────────────────────────────────────────────────
 plane = road_plane.plane_from_reference(a4_mask, "a4_paper", (H, W), FOCAL_35)
@@ -87,30 +85,46 @@ if plane is not None:
           abs(plane.depth_at(640, 300) - z_true) / z_true < 0.05,
           f"got {plane.depth_at(640, 300):.3f} m, want {z_true:.3f}")
 
-card_mask = rectangle_mask((500, 750), 0.085, 0.054, turn_deg=-35)
-card_plane = road_plane.plane_from_reference(card_mask, "card", (H, W), FOCAL_35)
-check("a turned card also gives the plane",
-      card_plane is not None
-      and np.degrees(np.arccos(np.clip(card_plane.normal.dot(NORMAL), -1, 1))) < 6,
-      f"got {None if card_plane is None else card_plane.normal}")
-check("a coin gives no plane",
-      road_plane.plane_from_reference(coin, "coin_rp500", (H, W), FOCAL_35) is None)
+check("a round mark gives no plane", road_plane.plane_from_reference(coin, "a4_paper", (H, W), FOCAL_35) is None)
 
-# ── Depth scale from the road's slope ─────────────────────────────────────────
+# ── The depth model's slope as a second opinion ───────────────────────────────
 vv, uu = np.mgrid[0:H, 0:W].astype(np.float32)
 inverse_z = ((NORMAL[0] * (uu - CX) + NORMAL[1] * (vv - CY)) / F + NORMAL[2]) / PLANE_D
-S_TRUE, T_TRUE = 3.5, 0.8
-raw = S_TRUE * inverse_z + T_TRUE
+raw = 3.5 * inverse_z + 0.8  # the model's scale and shift are its own, different in every photo
 road = np.ones((H, W), bool)
 if plane is not None:
-    s = road_plane.depth_scale(raw, road, plane)
-    check("the model's scale is recovered from the road's slope",
-          s is not None and abs(s - S_TRUE) / S_TRUE < 0.05, f"got {s}, want {S_TRUE}")
     flat = np.full((H, W), 0.5, np.float32)
-    check("a road with no slope in the model gives no scale",
-          road_plane.depth_scale(flat, road, plane) is None)
-    check("a slope the wrong way round gives no scale",
-          road_plane.depth_scale(-raw, road, plane) is None)
+    check("a model that sees the same slope agrees", road_plane.slope_agrees(raw, road, plane))
+    check("one that sees no slope does not", not road_plane.slope_agrees(flat, road, plane))
+    check("nor one that sees it the wrong way round", not road_plane.slope_agrees(-raw, road, plane))
+    down = road_plane.RoadPlane(np.array([0.0, 0.1, 0.995]), 1.2, F, CX, CY)
+    check("looking almost straight down, the slope says nothing", not road_plane.slope_agrees(raw, road, down))
+
+# ── Area and patch on the road ────────────────────────────────────────────────
+# Counting pixels against the sheet's holds only where both are equally far away: a 900 cm²
+# hole read 594 cm² behind the sheet and 1363 in front of it (found 2026-12-20).
+for where, uv in (("behind the sheet", (640, 330)), ("beside it", (900, 700)), ("in front of it", (250, 800))):
+    hole = rectangle_mask(uv, 0.36, 0.25, turn_deg=10)
+    got = road_plane.area_cm2(plane, hole, a4_mask, 623.7)
+    check(f"a 900 cm² hole {where} measures 900 cm²", got is not None and abs(got / 900 - 1) < 0.06, f"got {got}")
+    sides = road_plane.rectangle_cm(plane, hole, a4_mask, 623.7)
+    check(f"and its patch is 36 x 25 cm {where}", sides is not None and abs(sides[0] - 36) < 1.5 and abs(sides[1] - 25) < 1.5, f"got {sides}")
+# When solvePnP's distance disagrees with the reference's real area, both area_cm2 and
+# rectangle_cm scale by the sheet's true area rather than the plane's raw distance.
+shifted = road_plane.RoadPlane(plane.normal, plane.distance * 1.5, plane.focal_px, plane.cx, plane.cy)
+sample_hole = rectangle_mask((900, 700), 0.36, 0.25, turn_deg=10)
+sides_base = road_plane.rectangle_cm(plane, sample_hole, a4_mask, 623.7)
+sides_shifted = road_plane.rectangle_cm(shifted, sample_hole, a4_mask, 623.7)
+check("the patch gets the same reference-area scale correction as the area",
+      sides_base is not None and sides_shifted is not None
+      and abs(sides_shifted[0] - sides_base[0]) < 1e-4 and abs(sides_shifted[1] - sides_base[1]) < 1e-4,
+      f"base {sides_base}, shifted {sides_shifted}")
+check("the sheet itself measures what it is", abs(road_plane.area_cm2(plane, a4_mask, a4_mask, 623.7) - 623.7) < 1e-6)
+sky = np.zeros((H, W), np.uint8)
+sky[:40, 600:700] = 1
+level = road_plane.RoadPlane(np.array([0.0, np.sin(np.radians(75)), np.cos(np.radians(75))]), 1.2, F, CX, CY)
+check("a mark above the horizon has no area on the road", road_plane.area_cm2(level, sky, a4_mask, 623.7) is None
+      and road_plane.rectangle_cm(level, sky, a4_mask, 623.7) is None)
 
 # ── Through the pipeline ──────────────────────────────────────────────────────
 from types import SimpleNamespace
@@ -132,16 +146,8 @@ class Stubs:
             return {"detections": [self.hole], "annotated_image": image}
         return self.ref
 
-    @staticmethod
-    def get_largest_detection(detections, class_id):
-        return None
-
     def predict_raw(self, image):
         return self.raw_map
-
-    @staticmethod
-    def visualize_depth(depth_map):
-        return np.zeros((*depth_map.shape, 3), np.uint8)
 
 
 class ReferenceStub:
@@ -152,47 +158,33 @@ class ReferenceStub:
         return self.stubs.ref
 
 
-def tilted_measure(ref_centre, hole_box, dip):
+def tilted_measure(ref_centre, hole_box):
     x1, y1, x2, y2 = hole_box
     hole = np.zeros((H, W), np.uint8)
     hole[y1:y2, x1:x2] = 1
-    scene = raw.copy()
-    scene[hole == 1] -= dip
-    stubs = Stubs(hole, hole_box, rectangle_mask(ref_centre, 0.21, 0.297, turn_deg=15), scene)
-    config = {"volumetric": {"calibration_constant": 8.46}, "models": {}}
-    pipeline = Pipeline(stubs, stubs, None, config, reference_detector=ReferenceStub(stubs))
+    stubs = Stubs(hole, hole_box, rectangle_mask(ref_centre, 0.21, 0.297, turn_deg=15), raw)
+    config = {"volumetric": {}, "models": {}}
+    pipeline = Pipeline(stubs, stubs, config, reference_detector=ReferenceStub(stubs))
     return pipeline.analyze(np.zeros((H, W, 3), np.uint8), focal_length_35mm=FOCAL_35)
 
 
 box = (600, 560, 680, 600)
-shallow, deep = tilted_measure((640, 700), box, 0.3), tilted_measure((640, 700), box, 0.6)
-z_hole = on_plane(640, 580)[2]
-want = 100 * z_hole * PLANE_D * 0.3 / S_TRUE  # perpendicular cm for 0.3 more dip
-got = deep.summary.avg_depth_cm - shallow.summary.avg_depth_cm if deep.scaled else None
-check("on a tilted road the pipeline scales depth by the road's slope",
-      got is not None and abs(got - want) / want < 0.05, f"got {got}, want {want:.3f}")
-check("a photo within the calibrated distance keeps high confidence",
-      deep.scaled and deep.potholes[0].volumetric.confidence == "High")
+near = tilted_measure((640, 700), box)
+check("on a tilted road the plane is used", near.area_source == "road_plane")
+v, u = np.nonzero(np.ones((box[3] - box[1], box[2] - box[0])))
+along = NORMAL[1] * (v + box[1] - CY) / F + NORMAL[2]
+true_area = float(np.sum((PLANE_D * 100 / F) ** 2 / along ** 3))  # the road under the hole's pixels
+hole_now = near.potholes[0]
+check("the pipeline measures the hole's area on the road, not against the sheet's pixels",
+      abs(hole_now.area_cm2 / true_area - 1) < 0.05, f"got {hole_now.area_cm2:.0f}, want {true_area:.0f}")
+check("the patch follows from it", true_area / 1e4 < hole_now.repair.patch_area_m2 < 1.2 * true_area / 1e4,
+      f"{hole_now.repair.patch_area_m2} m², hole {true_area:.0f} cm²")
 
 # Beside the sheet (x 578-697, y 357-449), not on it: a hole on the reference is dropped.
 far_box = (600, 320, 680, 350)
-far = tilted_measure((640, 400), far_box, 0.3)
-check("a tilted photo from beyond 1.5 m is still measured from the road's slope",
+far = tilted_measure((640, 400), far_box)
+check("a tilted photo from beyond 1.5 m is still measured on the road plane",
       far.scaled, f"got unscaled: {far.unscaled_reason!r}")
-check("but at low confidence, past the distance the method was checked at",
-      far.scaled and far.potholes[0].volumetric.confidence == "Low")
-
-# A hand-marked box is upright, not the sheet's outline in perspective, so its corners
-# would give a wrong plane. It falls back to the constant, and so to the 1.5 m limit.
-hole = np.zeros((H, W), np.uint8)
-hole[far_box[1]:far_box[3], far_box[0]:far_box[2]] = 1
-stubs = Stubs(hole, far_box, rectangle_mask((640, 400), 0.21, 0.297, turn_deg=15), raw)
-by_hand = Pipeline(stubs, stubs, None, {"volumetric": {"calibration_constant": 8.46}},
-                   reference_detector=ReferenceStub(stubs)).analyze(
-    np.zeros((H, W, 3), np.uint8), reference_bbox=stubs.ref.bbox, reference_kind="a4",
-    focal_length_35mm=FOCAL_35)
-check("a hand-marked box does not set the road plane",
-      not by_hand.scaled, f"got scaled={by_hand.scaled}")
 
 # ── Report ────────────────────────────────────────────────────────────────────
 failed = [r for r in results if not r[1]]

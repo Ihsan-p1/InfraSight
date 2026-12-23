@@ -1,17 +1,12 @@
-"""The road plane from the reference object, and the depth model's scale from it.
+"""The road plane from the reference object, and areas on it.
 
-Depth Anything's raw output is s / Z + t, with s and t unknown and different in every
-photo. A hole's depth is Z^2 x (difference in raw output) / s, so s is what is needed.
+The four corners of the A4 sheet, through solvePnP, give the road's tilt and
+distance, and with them where every pixel lies on the road.
 
-On a flat road 1/Z is affine in the pixel coordinates, 1/Z = a*u + b*v + c, and the
-slope (a, b) is set by the camera's tilt, its height and the focal length. The four
-corners of an A4 sheet or a card, through solvePnP, give all three. The model's own
-slope over the same road is s * (a, b), so dividing one by the other gives s.
-
-On PothRGBD, with the road plane taken from the depth sensor, this scale gave a median
-depth error of 1.6 cm against 1.9 cm for one global constant, and 2.4 against 3.5 cm on
-the most tilted third of photos. Taking the plane from the reference instead has no
-ground truth to be checked against yet.
+The depth model is the plane's second opinion. Its raw output is s / Z + t, with s and t
+unknown and different in every photo, and on a flat road 1/Z is affine in the pixel
+coordinates, 1/Z = a*u + b*v + c. So the model's slope over the road must point the way the
+plane's (a, b) does; where it does not, the corners or the road are wrong.
 """
 from dataclasses import dataclass
 from typing import Optional, Tuple
@@ -22,7 +17,7 @@ import numpy as np
 from src.core.calibration import Calibrator
 
 # Below this tilt the road barely changes depth across the frame, so its slope says
-# little about the model's scale. ponytail: about 12 degrees, picked, not tuned.
+# little, and counting pixels is close enough. About 12 degrees; picked, not tuned.
 MIN_SIN_TILT = 0.2
 # The model's slope must point roughly the way the plane's does (cosine of the angle
 # between them). A low value means the fitted region is not flat road. Picked, not tuned.
@@ -57,8 +52,8 @@ class RoadPlane:
 def reference_corners(mask: np.ndarray) -> Optional[np.ndarray]:
     """The four corners of a rectangular reference, clockwise from the top-left, or None.
 
-    A shape whose four-point outline covers much less than the mask, such as a coin,
-    is not a rectangle and gives None.
+    A shape whose four-point outline covers much less than the mask is not a rectangle and
+    gives None.
     """
     contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL,
                                    cv2.CHAIN_APPROX_NONE)
@@ -87,12 +82,10 @@ def reference_corners(mask: np.ndarray) -> Optional[np.ndarray]:
 
 def plane_from_reference(mask: np.ndarray, ref_type: str, image_shape: Tuple[int, int],
                          focal_35mm: float) -> Optional[RoadPlane]:
-    """The road plane from a card's or A4 sheet's corners, or None for a coin or a bad fit.
+    """The road plane from the A4 sheet's corners, or None for a bad fit.
 
     The principal point is taken as the photo's centre, which phones keep close to.
     """
-    if ref_type not in ("card", "a4_paper"):
-        return None
     corners = reference_corners(mask)
     if corners is None:
         return None
@@ -127,6 +120,74 @@ def plane_from_reference(mask: np.ndarray, ref_type: str, image_shape: Tuple[int
     return RoadPlane(normal, distance, float(focal_px), cx, cy)
 
 
+def on_road_cm(plane: RoadPlane, u: np.ndarray, v: np.ndarray) -> Optional[np.ndarray]:
+    """Where photo points lie on the road, in cm: (N, 2), right and towards the viewer.
+    None when any of them is at or above the horizon, where no road is seen."""
+    ray = np.stack([(u - plane.cx) / plane.focal_px, (v - plane.cy) / plane.focal_px,
+                    np.ones(len(u))], axis=1).astype(np.float64)
+    along = ray @ plane.normal
+    if along.min() <= 1e-3:
+        return None
+    right = np.cross([0.0, 1.0, 0.0], plane.normal)
+    right /= np.linalg.norm(right)
+    spot = ray * (plane.distance / along)[:, None] * 100
+    return np.stack([spot @ right, spot @ np.cross(plane.normal, right)], axis=1)
+
+
+def _road_per_pixel(plane: RoadPlane, mask: np.ndarray) -> Optional[float]:
+    """The road a mask covers, in units that cancel in a ratio of two masks of one photo.
+
+    A pixel's patch of road grows with the cube of 1 / (ray . normal): farther away, and
+    seen at a flatter angle.
+    """
+    v, u = np.nonzero(mask)
+    along = ((u - plane.cx) / plane.focal_px * plane.normal[0]
+             + (v - plane.cy) / plane.focal_px * plane.normal[1] + plane.normal[2])
+    return float(np.sum(along ** -3.0)) if len(u) and along.min() > 1e-3 else None
+
+
+def distance_m(plane: RoadPlane, mask: np.ndarray) -> Optional[float]:
+    """How far the camera is from the middle of a mask on the road, in metres. None for an
+    empty mask or one centred at or above the horizon."""
+    v, u = np.nonzero(mask)
+    if not len(u):
+        return None
+    ray = np.array([(u.mean() - plane.cx) / plane.focal_px, (v.mean() - plane.cy) / plane.focal_px, 1.0])
+    along = float(ray @ plane.normal)
+    return None if along <= 1e-3 else float(np.linalg.norm(ray) * plane.distance / along)
+
+
+def area_cm2(plane: RoadPlane, mask: np.ndarray, reference_mask: np.ndarray,
+             reference_cm2: float) -> Optional[float]:
+    """A mask's area on the road, scaled so that the reference measures its real area.
+
+    Dividing pixel counts, as before 2026-12-20, holds only where hole and sheet are equally
+    far from the camera. None for a mask that reaches the horizon.
+    """
+    hole, sheet = _road_per_pixel(plane, mask), _road_per_pixel(plane, reference_mask)
+    return None if not hole or not sheet else hole / sheet * reference_cm2
+
+
+def rectangle_cm(plane: RoadPlane, mask: np.ndarray, reference_mask: np.ndarray,
+                 reference_cm2: float) -> Optional[Tuple[float, float]]:
+    """Sides (long, short) in cm of the smallest rectangle on the road around a mask."""
+    area = area_cm2(plane, mask, reference_mask, reference_cm2)
+    if area is None:
+        return None
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    edge = np.concatenate(contours).reshape(-1, 2).astype(np.float64)
+    # A contour runs through pixel centres; half a pixel outwards covers their full extent.
+    edge = np.concatenate([edge + [dx, dy] for dx in (-0.5, 0.5) for dy in (-0.5, 0.5)])
+    spots = on_road_cm(plane, edge[:, 0], edge[:, 1])
+    if spots is None:
+        return None
+    _, (a, b), _ = cv2.minAreaRect(spots.astype(np.float32))
+    # The plane's own distance and the reference's area differ a little; the area rules.
+    sheet = _road_per_pixel(plane, reference_mask) * (plane.distance * 100 / plane.focal_px) ** 2
+    fit = (reference_cm2 / sheet) ** 0.5
+    return max(a, b) * fit, min(a, b) * fit
+
+
 def road_region(shape: Tuple[int, int], boxes, exclude: np.ndarray) -> np.ndarray:
     """Road near the potholes and the reference: the box around them all, grown by a
     quarter of its longer side, less `exclude`. The whole frame would take in sky and
@@ -140,17 +201,21 @@ def road_region(shape: Tuple[int, int], boxes, exclude: np.ndarray) -> np.ndarra
     return region & (exclude == 0)
 
 
-def depth_scale(raw: np.ndarray, road: np.ndarray, plane: RoadPlane) -> Optional[float]:
-    """The model's scale s (raw units per 1/m) from its slope over the road, or None.
+def is_straight_down(plane: RoadPlane) -> bool:
+    """Whether the camera looks almost straight down at the road."""
+    return bool(np.hypot(plane.normal[0], plane.normal[1]) < MIN_SIN_TILT)
 
-    None when the camera looks almost straight down, when the model's slope disagrees
-    with the plane's, or when it comes out zero or negative.
+
+def slope_agrees(raw: np.ndarray, road: np.ndarray, plane: RoadPlane) -> bool:
+    """Whether the depth model sees the road slope the way the plane does.
+
+    False when the camera looks almost straight down, where the slope says nothing.
     """
-    if np.hypot(plane.normal[0], plane.normal[1]) < MIN_SIN_TILT:
-        return None
+    if is_straight_down(plane):
+        return False
     vv, uu = np.nonzero(road)
     if len(uu) < 50:
-        return None
+        return False
     step = max(1, len(uu) // 20000)
     uu, vv = uu[::step].astype(np.float64), vv[::step].astype(np.float64)
     design = np.stack([uu, vv, np.ones_like(uu)], axis=1)
@@ -158,7 +223,4 @@ def depth_scale(raw: np.ndarray, road: np.ndarray, plane: RoadPlane) -> Optional
                                      rcond=None)[0]
     a, b = plane.slope
     model_norm, plane_norm = np.hypot(alpha, beta), np.hypot(a, b)
-    if model_norm == 0 or (alpha * a + beta * b) / (model_norm * plane_norm) < MIN_AGREEMENT:
-        return None
-    s = (alpha * a + beta * b) / (plane_norm ** 2)
-    return float(s) if s > 0 else None
+    return bool(model_norm > 1e-9 and (alpha * a + beta * b) / (model_norm * plane_norm) >= MIN_AGREEMENT)

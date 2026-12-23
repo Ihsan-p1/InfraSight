@@ -1,0 +1,9 @@
+{
+  "_source": "Measured test figures the page quotes. area, ref, outline and found come from scripts/evaluate_area.py (per hole in docs/evaluation/a4_area.csv, per photo in marks.csv): held-out A4 test photos deduplicated by 16x16 average hash (<= 20 bits, first file per cluster) and matched greedy one-to-one on box IoU >= 0.5. area: error in % of the app's cm² against a hand-drawn outline laid on the plane of the hand-drawn A4 sheet; near: the rated holes up to 1.5 m. outline: error in % of the outline's own area on PothRGBD places held out from training, taken with the same camera as most training photos. found: labelled holes found in both held-out sets and marks that match none, with the A4 photos apart; other: another person's phone photos (KNU), neither camera nor places trained on, not published because the set's licence is in doubt. ref: scale error in % of area from the A4 sheet across a4n distinct photos. volume: area x true deepest point x 0.58 against the depth sensor's volume, PothRGBD, factor from the earlier half of the photos and error on the later. depth: why no depth is read from the photo: what the old reading gave for a flat road under the outlines of 49 holes in A4 photos, and on PothRGBD (n holes) the median error in cm with the road's slope removed and of a guess from the hole's width alone.",
+  "area": {"n": 24, "photos": 21, "med": 13.0, "p90": 42, "near": 5.0, "nearN": 6, "nearPhotos": 6},
+  "outline": {"n": 163, "med": 7.7, "p90": 29},
+  "found": {"hit": 189, "total": 225, "photos": 202, "false": 24, "a4hit": 26, "a4": 48, "other": {"hit": 226, "total": 552, "photos": 330}},
+  "ref": {"a4": 5.2, "a4n": 29},
+  "volume": {"n": 515, "med": 12, "p90": 44},
+  "depth": {"flat": 10.6, "level": 1.6, "width": 0.9, "n": 838}
+}

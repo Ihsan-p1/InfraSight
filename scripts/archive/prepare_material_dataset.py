@@ -1,17 +1,14 @@
+import argparse
 import os
 import cv2
 import random
 from pathlib import Path
 import numpy as np
 
-def prepare_dataset():
+def prepare_dataset(concrete_tex: Path, paving_tex: Path):
     # Paths
     base_dir = Path(__file__).parent.parent.parent.absolute()
     output_dir = base_dir / "data/processed/road_material_classification"
-    
-    # Texture paths (from artifacts)
-    concrete_tex = Path(r"C:\Users\Lenovo\.gemini\antigravity\brain\95d3c7f0-175d-4a96-8f00-82c826854c04\concrete_road_texture_1_1772420387625.png")
-    paving_tex = Path(r"C:\Users\Lenovo\.gemini\antigravity\brain\95d3c7f0-175d-4a96-8f00-82c826854c04\paving_road_texture_1_1772420403973.png")
     
     # Asphalt source (RDD2022)
     asphalt_source_dir = base_dir / "data/raw/RDD2022/India/train/images"
@@ -67,4 +64,8 @@ def prepare_dataset():
     print(f"Preparation done! Data saved to {output_dir}")
 
 if __name__ == "__main__":
-    prepare_dataset()
+    parser = argparse.ArgumentParser(description="Prepare road material patches from RDD2022 and texture images.")
+    parser.add_argument("--concrete-texture", type=Path, required=True, help="Path to concrete texture image")
+    parser.add_argument("--paving-texture", type=Path, required=True, help="Path to paving texture image")
+    args = parser.parse_args()
+    prepare_dataset(args.concrete_texture, args.paving_texture)

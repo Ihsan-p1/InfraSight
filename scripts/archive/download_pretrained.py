@@ -94,7 +94,7 @@ def download_pretrained_model():
     print(f"  1. Fine-tune: python models/training/finetune_pothole_seg.py")
     print(f"  2. Or use directly in config.yaml:")
     print(f"     weights_path: \"{output_path}\"")
-    print(f"  3. Test dashboard: cd webapp && streamlit run app.py")
+    print(f"  3. Test the app: python app.py")
     print(f"{'='*60}")
     
     return str(output_path)

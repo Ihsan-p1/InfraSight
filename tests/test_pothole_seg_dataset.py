@@ -1,7 +1,8 @@
 """Verification test: scripts/make_pothole_seg_dataset.py builds a clean pothole set.
 
-Builds the set from tiny fake copies of data/raw/pothole_coin and data/raw/pothole_a4
-in a temporary folder, so no real data is needed.
+Builds the set from tiny fake copies of data/raw/pothrgbd and data/raw/pothole_a4 in a
+temporary folder, so no real data is needed. The coin set must not come back: about two
+thirds of it are stock photos its uploader could not license (found 2026-12-23).
 
 Run: python tests/test_pothole_seg_dataset.py
 """
@@ -16,7 +17,8 @@ import yaml
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 from add_a4_photos import split_of  # noqa: E402
-from make_pothole_seg_dataset import build  # noqa: E402
+import make_pothole_seg_dataset as maker  # noqa: E402
+from make_pothole_seg_dataset import build, rgbd_splits  # noqa: E402
 
 POLY = "0.1 0.1 0.4 0.1 0.4 0.4 0.1 0.4"
 results = []
@@ -45,16 +47,11 @@ def labels_of(out, split, stem):
 
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
-    coin, a4, out = tmp / "coin", tmp / "a4", tmp / "out"
-    coin.mkdir()
-    (coin / "data.yaml").write_text(yaml.safe_dump(
-        {"names": ["coin", "pothole", "sinkhole", "water"]}))
-    put(coin / "train", "mixed", photo(1), [f"0 {POLY}", f"1 {POLY}", f"3 {POLY}",
-                                            "1 0.5 0.5 0.2 0.2"])
-    put(coin / "train", "sink", photo(2), [f"1 {POLY}", f"2 {POLY}"])
-    put(coin / "valid", "plain", photo(3), [f"1 {POLY}"])
-    put(coin / "test", "dup", photo(1), [f"1 {POLY}"])
-    put(coin / "test", "fresh", photo(4), [f"1 {POLY}"])
+    rgbd, a4, out = tmp / "rgbd", tmp / "a4", tmp / "out"
+    put(rgbd, "20250227_100000_a", photo(1), [f"0 {POLY}", "0 0.5 0.5 0.2 0.2"])
+    put(rgbd, "20250227_100240_b", photo(2), [f"0 {POLY}"])
+    put(rgbd, "20250227_100700_c", photo(3), [f"0 {POLY}"])
+    put(rgbd, "20250227_101000_d", photo(4), [])
 
     for project, scene_seed in (("p1", 10), ("p2", 10), ("p3", 11)):
         (a4 / project).mkdir(parents=True)
@@ -63,16 +60,36 @@ with tempfile.TemporaryDirectory() as tmp:
         put(a4 / project / "test", "shot", photo(scene_seed, (3000, 2000)),
             [f"0 {POLY}", f"1 {POLY}"])
 
-    counts = build(coin, a4, out)
+    crops = tmp / "crops.csv"
+    split_a = rgbd_splits(["20250227_100000_a"])["20250227_100000_a"]
+    crops.write_text(f"split,photo,x,y,size\n{split_a},rgbd_20250227_100000_a,30,30,20\n")
+    counts = build(rgbd, a4, out, crops)
 
-    check("coin pothole kept as class 0; coin, water and box lines dropped",
-          labels_of(out, "train", "coin_mixed") == [f"0 {POLY}"])
-    check("a photo with a sinkhole is left out",
-          not (out / "images" / "train" / "coin_sink.jpg").exists())
-    check("coin valid goes to val", (out / "images" / "val" / "coin_plain.jpg").exists())
-    check("coin test near-duplicate of train is left out",
-          not (out / "images" / "test" / "coin_dup.jpg").exists()
-          and (out / "images" / "test" / "coin_fresh.jpg").exists())
+    where = {p.stem: p.parent.name for p in out.glob("images/*/rgbd_*.jpg")}
+    check("a PothRGBD pothole outline is kept and a box line dropped",
+          labels_of(out, where["rgbd_20250227_100000_a"], "rgbd_20250227_100000_a") == [f"0 {POLY}"])
+    check("a PothRGBD photo without an outline is left out", "rgbd_20250227_101000_d" not in where)
+    check("photos taken within three minutes of each other share a split",
+          where["rgbd_20250227_100000_a"] == where["rgbd_20250227_100240_b"])
+    names = [f"202502{d:02d}_{h:02d}{m:02d}00_x" for d in (27, 28) for h in (9, 10, 11) for m in range(0, 60, 4)]
+    share = [list(rgbd_splits(names).values()).count(s) / len(names) for s in ("train", "val", "test")]
+    check("about 75 % train, 10 % val and 15 % test by spot", np.allclose(share, (0.75, 0.10, 0.15), atol=0.03))
+    bare = out / "images" / split_a / "bare_000.jpg"
+    check("a bare-road crop is written with an empty label",
+          bare.is_file() and cv2.imread(str(bare)).shape[:2] == (20, 20) and labels_of(out, split_a, "bare_000") == [])
+    crops.write_text(f"split,photo,x,y,size\n{split_a},rgbd_20250227_100000_a,20,20,20\n")
+    try:
+        build(rgbd, a4, tmp / "out2", crops)
+        touched = False
+    except SystemExit:
+        touched = True
+    check("a crop that touches a labelled hole is refused", touched)
+    listed = maker.read_crops(maker.CROPS)
+    check("the committed crops are for training and validation only, about a tenth of the set",
+          {c["split"] for c in listed} == {"train", "val"} and 80 <= len(listed) <= 110)
+    walk = [f"20250227_{h:02d}{m:02d}00_x" for h in (9, 10) for m in range(0, 60, 2)]
+    check("an unbroken walk stays in one split", len(set(rgbd_splits(walk).values())) == 1)
+    check("the coin set is not a source", "pothole_coin" not in Path(maker.__file__).read_text(encoding="utf-8"))
 
     a4_files = sorted(out.glob("images/*/a4_*.jpg"))
     split = {p.stem: p.parent.name for p in a4_files}
@@ -91,13 +108,13 @@ with tempfile.TemporaryDirectory() as tmp:
           data["names"] == {0: "pothole"}
           and (data["train"], data["val"], data["test"]) == ("images/train", "images/val",
                                                              "images/test"))
-    check("counts reported per split", sum(counts.values()) == 3 + 3)
+    check("counts reported per split", sum(counts.values()) == 3 + 3 + 1)
 
     other = tmp / "other"
     other.mkdir()
     (other / "data.yaml").write_text(yaml.safe_dump({"names": {0: "card"}}))
     try:
-        build(coin, a4, other)
+        build(rgbd, a4, other, crops)
         refused = False
     except SystemExit:
         refused = True

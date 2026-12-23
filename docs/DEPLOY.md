@@ -1,148 +1,136 @@
 # Deploying InfraSight
 
-The app runs from one CPU-only Docker image. Hugging Face Spaces is the target these
-instructions assume, but nothing in the image is specific to it, so the same build runs
-on any host that can serve a container on port 7860.
+The target is a free Hugging Face Space: Gradio SDK, ZeroGPU hardware. **It has not been
+deployed yet.** The steps below follow the Spaces documentation as read on 2026-12-20; what
+only a real build can show is listed under "Not verified yet".
 
 ## What runs where
 
-Model weights are not in this repository and not in the image. `runs/` alone is 7.7 GB,
-and even the two files the app needs come to 56 MB. They live in a Hugging Face model
-repo and are downloaded on first use into the Hub cache.
+Model weights are not in this repository. They live in a Hugging Face model repo. The Space
+downloads and loads them when it starts; a failed download stops the start, with the reason in
+the Space's log. Locally they load with the first photo.
 
-| Artifact | Size | Source at runtime |
-|----------|------|-------------------|
-| YOLOv8m-seg pothole weights | 50 MB | Hub model repo |
-| MobileNetV3 material classifier | 6 MB | Hub model repo |
-| Depth Anything V2 Small | ~100 MB | Hub, `depth-anything/Depth-Anything-V2-Small-hf` |
+| Artifact | Size | Name in the weights repo |
+|----------|------|--------------------------|
+| YOLOv8m-seg pothole outlines | 55 MB | `pothole_outline_v2.pt` |
+| YOLOv8n-seg A4 sheet | 7 MB | `reference_seg_v7.pt` |
+| Depth Anything V2 Small (Apache-2.0) | about 100 MB | from `depth-anything/Depth-Anything-V2-Small-hf` |
 
-`src/utils/weights.py` resolves each one: it uses a local file when there is one, which
-keeps development on the weights under `runs/`, and falls back to the Hub otherwise.
+`src/utils/weights.py` resolves each one: a local file when there is one, the Hub otherwise.
 
-## Measured cost
+Publish no earlier weight. All of them learned partly from stock photos or from sets with an
+unclear licence; `docs/TRAINING.md` lists what these two learned from.
 
-On a desktop CPU, roughly 2 s per photo end to end, and a 10 s cold load. Input size
-barely matters because both models resize internally: a 640x640 image and a 3024x4032
-image land within 0.1 s of each other.
+## What the free tier allows
 
-Resident memory of the Python process, measured locally: 723 MB with all three models
-loaded, peaking at 1210 MB while processing a 4032 px photo. A container adds its own
-overhead on top of that.
+From the [ZeroGPU documentation](https://huggingface.co/docs/hub/spaces-zerogpu):
 
-The built image is 2.92 GB, of which site-packages is 1.8 GB: torch 670 MB, then polars
-at 211 MB and pyarrow at 152 MB, which Streamlit pulls in whether or not the app uses
-them. Nothing here is dead weight that a flag removes. Getting materially below this
-would mean dropping Streamlit or splitting inference into its own image. Check the
-current Spaces image size limit before assuming this fits.
-
-The Spaces figure is a projection, not a measurement. Its CPU is slower than the machine
-these numbers came from, so expect several seconds per photo rather than two.
+- A free personal account can host up to 2 ZeroGPU Spaces, with a verified email and an account
+  older than 30 days.
+- Visitors get a daily GPU quota: 2 minutes without an account, 5 minutes with a free one. Past
+  it the app says the quota is used up and points to the samples, which need no GPU.
+  `gradio_app/models.py` asks for `spaces.GPU(duration=20)` (which `spaces` 0.53.0 multiplies by
+  1.5 on RTX PRO 6000 hardware, reserving 30 s of an anonymous visitor's 120 s); adjust that
+  duration after measuring the first real run on the Space.
+- Supported PyTorch starts at 2.8.0, and Python is 3.10.13 or 3.12.12. `requirements.txt` and the
+  front matter of `README.md` follow that; `tests/test_space_files.py` checks them.
 
 ## 1. Publish the weights
 
-Create a model repo on Hugging Face, then upload the two files under the names
+Create the model repo `Ihsan-p1/infrasight-weights`, then upload the two files under the names
 `config/config.yaml` expects:
 
 ```bash
-pip install huggingface-hub
-huggingface-cli login
+hf auth login
 
-huggingface-cli upload <username>/infrasight-weights \
-    runs/detect/models/weights/multiple_pothole/multi_v1/weights/best.pt \
-    yolov8m_seg_pothole.pt
-
-huggingface-cli upload <username>/infrasight-weights \
-    models/weights/road_material/material_classifier_v1.pt \
-    material_classifier_v1.pt
+hf upload Ihsan-p1/infrasight-weights models/weights/pothole_seg/pothole_outline_v2.pt pothole_outline_v2.pt
+hf upload Ihsan-p1/infrasight-weights models/weights/reference/reference_seg_v7.pt reference_seg_v7.pt
 ```
 
-Then point the config at the repo, replacing both `hub_repo` values in
-`config/config.yaml`, or leave them and set `INFRASIGHT_WEIGHTS_REPO` instead.
+The YOLO weights are AGPL-3.0, so the weights repo is too. Its `README.md` starts with:
 
-Check that resolution works before building anything:
+```yaml
+---
+license: agpl-3.0
+---
+```
+
+Below it, copy the table of training data from `docs/TRAINING.md`: PothRGBD (MIT), the saras-project photos
+(CC BY 4.0) and the rendered cards (Apache-2.0) have to be credited wherever the weights are published.
+
+For a repo under another name, set `INFRASIGHT_WEIGHTS_REPO` instead of editing the config.
+
+Check that every weight resolves:
 
 ```bash
 python -m src.utils.weights
 ```
 
-It prints the path it resolved for each model and exits non-zero if either is missing.
-To prove the Hub path rather than the local one, run it somewhere without `runs/`.
+It prints the path found for each model and exits non-zero if one is missing. To prove the Hub
+path rather than the local one, run it in a clone without `models/weights/`.
 
 ## 2. Create the Space
 
-Create a Space with the Docker SDK. The frontmatter at the top of `README.md` supplies
-its title, icon, and port, so the Space needs no extra configuration file.
+Merge `gradio-rebuild` into `main` and push `main` to GitHub first. The app links there as its
+source, which the AGPL asks of a hosted app, so the code on GitHub has to be the code the Space
+runs.
 
-Push this repository to the Space remote:
+Create a Space with the Gradio SDK and ZeroGPU hardware. The front matter of `README.md`
+supplies the title, the Gradio and Python versions and the start file. `requirements.txt` lists
+the Python packages, `packages.txt` the Debian packages (`libgl1` and `libglib2.0-0`).
 
-```bash
-git remote add space https://huggingface.co/spaces/<username>/infrasight
-git push space main
-```
-
-## 3. Set the environment
-
-In the Space settings, add two variables:
-
-| Variable | Value | Why |
-|----------|-------|-----|
-| `INFRASIGHT_WEIGHTS_REPO` | `<username>/infrasight-weights` | Overrides `hub_repo` without editing the committed config |
-| `INFRASIGHT_EPHEMERAL` | `1` | Tells the app to warn that history does not survive a restart |
-
-Neither is a secret. A private weights repo would also need `HF_TOKEN`, set as a secret.
-
-## 4. Verify
-
-The first request is slow: it downloads Depth Anything and the two weight files, about
-150 MB. After that the container answers in seconds.
-
-Worth checking by hand:
-
-- A photo with a card produces area, depth, volume, and a cost.
-- A photo without one produces the detection and depth map, and refuses to report cm.
-- The PDF downloads.
-- The CSV export downloads from the History page.
-- The banner about disappearing history is visible in the sidebar.
-
-## Running the image locally
+Do not push the git history to the Space: this repository and its history hold plain binary image
+files without Xet/LFS, so Hugging Face will very likely refuse a direct `git push`. Export a clean
+snapshot of `main` into an empty folder and upload it with the `hf` CLI instead (syntax checked
+against installed `huggingface-hub==0.36.0` via `hf upload --help` and the
+[Hugging Face CLI guide](https://huggingface.co/docs/huggingface_hub/guides/cli); **not run
+against a live Space yet**):
 
 ```bash
-docker build -t infrasight .
-docker run --rm -p 7860:7860 \
-    -e INFRASIGHT_WEIGHTS_REPO=<username>/infrasight-weights \
-    infrasight
+git checkout main
+git merge gradio-rebuild
+git push origin main
+
+rm -rf /tmp/infrasight-space && mkdir -p /tmp/infrasight-space
+git archive main | tar -x -C /tmp/infrasight-space
+cd /tmp/infrasight-space
+hf upload Ihsan-p1/InfraSight . --repo-type space
 ```
 
-Open http://localhost:7860. The container answered its health check about 20 s after
-start on the machine these numbers came from.
+A private weights repo also needs `HF_TOKEN`, set as a secret in the Space settings.
 
-`.dockerignore` keeps `runs/`, `data/`, and the training code out of the build context.
-Without it the build ships several gigabytes to the daemon before it starts.
+## 3. Check it by hand
 
-One thing to leave alone: `libgl1` in the apt line. ultralytics depends on
-`opencv-python`, the GUI build, and the image ends up with `cv2` 4.11.0 from that wheel.
-Pinning `opencv-python-headless` alongside it does not prevent this. Both packages
-install, the GUI one wins the shared `cv2` directory, and the pair wastes 154 MB on
-duplicated shared libraries. Removing `libgl1` kills the container at `import cv2`.
+- The five samples open at once, without using GPU time.
+- A photo with an A4 sheet, taken from about 1 m, gives an area and a cost; typing a depth adds the
+  class and the volume.
+- A photo without a reference shows the potholes and refuses to give centimetres.
+- The PDF prints and the CSV opens.
+- Compare one uploaded sample with its stored result. The Space runs a newer PyTorch than the
+  machine the stored figures came from.
+
+## Not verified yet
+
+- **The numbers on PyTorch 2.8.** Everything measured so far used 2.6.0.
+- **Loading at start-up.** The models load before any GPU is there, through ZeroGPU's stand-in for
+  CUDA. On the laptop, with that stand-in switched on by hand, a photo gave the same area as with
+  normal loading. The fork into a GPU worker has not been run.
+- **The build itself.** pip resolves the pinned packages for Linux and Python 3.12; nothing was
+  installed or started there.
 
 ## What this deployment does not do
 
-**History is not durable.** SQLite at `data/infrasight.db` and the annotated images under
-`data/processed/` live in the container filesystem, which Spaces resets on restart.
-Persistent storage on Spaces is a paid add-on. For a demo, the PDF and CSV downloads are
-the way results leave the app.
+**It keeps nothing.** There is no history. The uploaded original is deleted once it is read. Its
+copies in the temporary folder (without EXIF or location data) are deleted before a new upload is
+saved once they are older than 24 hours, or when the Space restarts. The PDF and the CSV are how
+a result leaves the app.
 
-**No GPU.** The free tier is CPU only. Nothing needs changing to use a GPU host: both
-`DepthEstimator` and Ultralytics pick CUDA when it is available, and `models.depth.device`
-in the config is set to `auto`.
-
-**One process, no queue.** Concurrent uploads share one Streamlit process and one copy of
-each model. `app.max_batch_files` caps a single batch at 10 photos so one visitor cannot
-exhaust memory, but heavy simultaneous traffic will simply be slow.
+**It measures one photo at a time.** Measuring has its own queue, so other visitors can still
+open samples and change options meanwhile, but two uploads wait for each other.
 
 ## Updating
 
-New weights: upload to the model repo under the same filename and restart the Space. The
-Hub cache is keyed by revision, so a new upload is picked up on restart.
-
-New code: push to the Space remote. It rebuilds automatically.
+New weights: upload under the same name and restart the Space. New code: merge into `main`, push
+to GitHub, export a fresh `git archive main` into an empty folder, and run
+`hf upload Ihsan-p1/InfraSight . --repo-type space` (add `--delete "*"` if files were removed);
+the Space rebuilds automatically.

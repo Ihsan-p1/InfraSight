@@ -105,49 +105,6 @@ class DepthEstimator:
             )
         
         return depth_map
-    
-    def visualize_depth(
-        self,
-        depth_map: np.ndarray,
-        colormap: int = cv2.COLORMAP_VIRIDIS
-    ) -> np.ndarray:
-        """
-        Convert depth map to colormap for visualization
-        
-        Args:
-            depth_map: Normalized depth map [0, 1]
-            colormap: OpenCV colormap (VIRIDIS, INFERNO, JET, etc.)
-            
-        Returns:
-            RGB colorized depth map
-        """
-        # Convert to uint8
-        depth_uint8 = (depth_map * 255).astype(np.uint8)
-        
-        # Apply colormap
-        colored = cv2.applyColorMap(depth_uint8, colormap)
-        
-        # Convert BGR to RGB
-        colored = cv2.cvtColor(colored, cv2.COLOR_BGR2RGB)
-        
-        return colored
-    
-    def extract_depth_at_mask(
-        self,
-        depth_map: np.ndarray,
-        mask: np.ndarray
-    ) -> np.ndarray:
-        """
-        Extract depth values within a binary mask
-        
-        Args:
-            depth_map: Depth map (H, W)
-            mask: Binary mask (H, W) with 0 and 1
-            
-        Returns:
-            Array of depth values within mask
-        """
-        return depth_map[mask == 1]
 
 
 if __name__ == "__main__":
@@ -163,9 +120,3 @@ if __name__ == "__main__":
     
     print(f"Depth map shape: {depth_map.shape}")
     print(f"Depth range: [{depth_map.min():.3f}, {depth_map.max():.3f}]")
-    
-    # Visualize
-    colored_depth = estimator.visualize_depth(depth_map, cv2.COLORMAP_INFERNO)
-    
-    cv2.imshow("Depth Map", cv2.cvtColor(colored_depth, cv2.COLOR_RGB2BGR))
-    cv2.waitKey(0)

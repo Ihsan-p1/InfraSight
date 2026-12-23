@@ -1,4 +1,4 @@
-"""Add the real A4-sheet photos to the reference detector's data set as a third class.
+"""Start the reference detector's data set with the real A4-sheet photos.
 
 data/raw/pothole_a4 holds three CC BY 4.0 Roboflow projects by saras-project, phone
 photos of potholes with an A4 sheet beside them. The projects overlap: 235 photos, 128
@@ -6,10 +6,12 @@ distinct scenes. Each scene goes to one split only, so the same road never sits 
 train and test. Photos are shrunk to 1280 px on the long side; the detector trains at
 640 and the originals are 5712 px.
 
-Run after add_coin_photos.py, from the repo root:
+Run from the repo root, before make_card_dataset.py:
     python scripts/add_a4_photos.py
 """
 import argparse
+import shutil
+import sys
 import zlib
 from pathlib import Path
 
@@ -18,7 +20,8 @@ import numpy as np
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-A4 = 2
+NAMES = {0: "card", 1: "a4"}
+A4 = 1
 LONG_SIDE = 1280
 
 
@@ -55,8 +58,13 @@ def split_of(scene: int) -> str:
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--source", type=Path, default=ROOT / "data/raw/pothole_a4")
-    parser.add_argument("--out", type=Path, default=ROOT / "data/processed/card_seg")
+    parser.add_argument("--out", type=Path, default=ROOT / "data/processed/reference_seg")
     args = parser.parse_args()
+    if args.out.exists():
+        data = args.out / "data.yaml"
+        if not data.exists() or yaml.safe_load(data.read_text()).get("names") != NAMES:
+            sys.exit(f"{args.out} exists and is not a reference set; refusing to replace it")
+        shutil.rmtree(args.out)
 
     scenes, counts, dropped = [], {}, 0
     for image_path in sorted(args.source.glob("*/*/images/*.jpg")):
@@ -96,10 +104,10 @@ def main():
 
     print(f"{len(scenes)} scenes; photos per split {counts}; "
           f"{dropped} left out with an A4 outline off the sheet")
-    data = yaml.safe_load((args.out / "data.yaml").read_text())
-    data["names"] = {0: "card", 1: "coin", 2: "a4"}
-    (args.out / "data.yaml").write_text(yaml.safe_dump(data))
-    print(f"Updated {args.out / 'data.yaml'}")
+    (args.out / "data.yaml").write_text(yaml.safe_dump({
+        "path": str(args.out.resolve()), "train": "images/train", "val": "images/val",
+        "test": "images/test", "names": NAMES}))
+    print(f"Wrote {args.out / 'data.yaml'}")
 
 
 if __name__ == "__main__":

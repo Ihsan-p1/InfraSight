@@ -1,9 +1,8 @@
-"""Verification test: which reference ReferenceDetector picks when it finds several.
+"""Verification test: ReferenceDetector answers with the A4 sheet, and with nothing else.
 
-On the real coin test photos one photo held a coin at 0.88 and a false card at 0.70.
-Ranking by kind first (A4 > card > coin) picked the card, and scaled the photo by an
-object 8x the coin's area. A false reference costs 8x or more; picking a real but
-smaller one costs a little relative error. So confidence ranks first, area second.
+The weight also has a card class, which took trouser legs, windows and signs for cards on photos
+with no reference in them. A false reference scales every hole in the photo wrong, so the class
+is not asked for. Of several sheets the most confident one wins.
 
 Runs with a stub in place of ultralytics.YOLO, so no weights or GPU are needed.
 
@@ -18,57 +17,63 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-detections = []
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail and not ok else ""))
 
 
 class StubBoxes:
-    def __init__(self):
-        self.xyxy = torch.tensor([d[2] for d in detections], dtype=torch.float32)
-        self.cls = torch.tensor([d[0] for d in detections])
-        self.conf = torch.tensor([d[1] for d in detections])
+    def __init__(self, rows):
+        self.xyxy = torch.tensor([r[2] for r in rows], dtype=torch.float32).reshape(-1, 4)
+        self.conf = torch.tensor([r[1] for r in rows])
 
     def __len__(self):
-        return len(detections)
-
-
-class StubResult:
-    def __init__(self):
-        self.boxes = StubBoxes()
-        self.masks = None
+        return len(self.conf)
 
 
 class StubYOLO:
-    task = "detect"
-    names = {0: "card", 1: "coin", 2: "a4"}
+    task = "segment"
+    names = {0: "card", 1: "a4"}
+    found = []  # (class, confidence, box)
 
     def __init__(self, weights):
         pass
 
-    def predict(self, image, **kwargs):
-        return [StubResult()]
+    def predict(self, image, conf, classes, verbose):
+        rows = [r for r in self.found if r[0] in classes and r[1] >= conf]
+        corners = [np.array([[a, b], [c, b], [c, d], [a, d]], np.float32) for _, _, (a, b, c, d) in rows]
+        return [types.SimpleNamespace(boxes=StubBoxes(rows), masks=types.SimpleNamespace(xy=corners) if rows else None)]
 
 
 sys.modules["ultralytics"] = types.SimpleNamespace(YOLO=StubYOLO)
 from src.models.reference_detector import ReferenceDetector  # noqa: E402
 
-results = []
-detector = ReferenceDetector("stub.pt", conf_threshold=0.6)
 image = np.zeros((200, 200, 3), dtype=np.uint8)
 
-detections[:] = [(1, 0.88, (10, 10, 30, 30)), (1, 0.74, (50, 50, 68, 68)),
-                 (0, 0.70, (100, 100, 185, 154))]
-picked = detector.detect(image)
-results.append(("a coin at 0.88 beats a card at 0.70", picked.class_name == "coin",
-                f"got {picked.class_name} at {picked.confidence:.2f}"))
 
-detections[:] = [(0, 0.80, (10, 10, 95, 64)), (2, 0.80, (100, 10, 190, 140))]
-picked = detector.detect(image)
-results.append(("at equal confidence the larger reference wins", picked.class_name == "a4",
-                f"got {picked.class_name}"))
+def detect(*found):
+    StubYOLO.found = list(found)
+    return ReferenceDetector("stub.pt").detect(image)
 
-failed = [r for r in results if not r[1]]
-for name, ok, detail in results:
-    print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if not ok else ""))
+
+sheet = detect((1, 0.7, (10, 10, 52, 70)))
+check("a sheet is found, with its outline and box", sheet.class_name == "a4" and sheet.bbox == (10, 10, 52, 70) and sheet.mask[40, 30] == 1)
+check("a card alone is no reference", detect((0, 0.96, (10, 10, 95, 64))) is None)
+picked = detect((0, 0.96, (10, 10, 95, 64)), (1, 0.7, (100, 10, 190, 140)))
+check("a more confident card does not hide the sheet", picked is not None and picked.bbox == (100, 10, 190, 140))
+picked = detect((1, 0.7, (10, 10, 180, 180)), (1, 0.9, (100, 100, 142, 160)))
+check("the most confident sheet wins", picked.bbox == (100, 100, 142, 160), str(picked.bbox))
+check("a sheet under 0.6 is not used", detect((1, 0.5, (10, 10, 52, 70))) is None)
+StubYOLO.names = {0: "card", 1: "coin"}
+try:
+    ReferenceDetector("stub.pt")
+    check("a weight that knows no sheet is refused", False)
+except ValueError:
+    check("a weight that knows no sheet is refused", True)
+
 print()
-print(f"{len(results) - len(failed)}/{len(results)} passed")
-sys.exit(1 if failed else 0)
+print(f"{sum(results)}/{len(results)} passed")
+sys.exit(0 if all(results) else 1)

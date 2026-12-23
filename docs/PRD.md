@@ -1,5 +1,13 @@
 # InfraSight product requirements document
 
+> **Record of the first version.** This describes the Streamlit app, which a Gradio app replaced
+> on 2026-12-20. These went with it: several photos in one run (UC-02), the 3D view (UC-04), the
+> sensitivity sliders (UC-05), history and deleting records (UC-07, UC-08), the map (UC-09) and
+> the history export (UC-12). Severity and cost now follow Bina Marga Pd 01-2016-B and a published
+> rate per m², not the formulas in FR-09 to FR-12. Depth
+> and volume are no longer read from the photo (FR-05 to FR-08, limitation L2): the reading was mostly
+> camera tilt, so the user types a ruler's. `README.md` describes the current app.
+
 Version 1.1. Written 2026-09-06, based on commit `2c8f3fc` plus the fixes made the same
 day for the reference object fallback, the depth axis direction, and depth precision.
 
